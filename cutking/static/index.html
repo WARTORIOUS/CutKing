@@ -1,0 +1,826 @@
+<!doctype html>
+<html lang="en" data-theme="classic-paper">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CutKing v2.5 — Calm Offline Video Editing Like Text</title>
+  <link rel="icon" type="image/png" href="/cutking-logo.png">
+  <link rel="alternate icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- ================= TOP BAR (SINGLE CLEAN ROW) ================= -->
+    <header class="topbar" role="banner">
+      <div class="topbar-left">
+        <div class="brand" title="CutKing v2.5 — 100% offline transcript-based video editor">
+          <img class="brand-icon" src="/cutking-logo.png" alt="CutKing logo">
+          <span class="brand-name">CutKing</span>
+        </div>
+        <div class="topbar-divider"></div>
+        <button id="btn-open-video" class="btn btn-sm" type="button" title="Open video or audio file">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          <span>Open Video</span>
+        </button>
+        <button id="btn-open-project" class="btn btn-sm btn-ghost" type="button" title="Open saved CutKing project">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+          <span class="label-hide-md">Open Project</span>
+        </button>
+        <button id="btn-save-project" class="btn btn-sm btn-ghost" type="button" title="Save CutKing project (Ctrl+S)" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+          <span class="label-hide-md">Save</span>
+        </button>
+      </div>
+
+      <div class="topbar-center">
+        <div id="file-pill" class="file-pill" title="No media open yet">
+          <span class="file-pill-dot"></span>
+          <span id="file-pill-name" class="file-pill-name">No video open</span>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <button id="btn-undo" class="btn btn-sm btn-icon btn-ghost" type="button" title="Undo (Ctrl+Z)" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+        </button>
+        <button id="btn-redo" class="btn btn-sm btn-icon btn-ghost" type="button" title="Redo (Ctrl+Y)" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"/></svg>
+        </button>
+        <div class="topbar-divider"></div>
+        <button id="btn-whisper-pop" class="btn btn-sm" type="button" title="Whisper model, pre-download & GPU acceleration">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+          <span id="whisper-btn-label" class="label-hide-md">base.en</span>
+          <span id="whisper-gpu-dot" class="gpu-dot" hidden title="CUDA GPU ready"></span>
+        </button>
+        <button id="btn-audio-gain" class="btn btn-sm" type="button" title="Premiere-style Audio Gain & Peak Normalisation">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          <span class="label-hide-md">Audio Gain</span>
+          <span id="gain-active-dot" class="gain-dot" hidden title="Audio Gain active"></span>
+        </button>
+        <button id="btn-view-pop" class="btn btn-sm" type="button" title="View: Themes, typography & dyslexia line colouring">
+          <span class="btn-swatch-dot" aria-hidden="true"></span>
+          <span class="label-hide-md">View</span>
+        </button>
+        <button id="btn-bees-toggle" class="btn btn-sm btn-icon btn-ghost" type="button" title="Toggle Rainbow Honey Bees mini-game" aria-label="Toggle Rainbow Honey Bees">
+          <span class="bee-emoji" aria-hidden="true">🐝</span>
+        </button>
+        <button id="btn-export" class="btn btn-sm btn-primary" type="button" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>Export</span>
+        </button>
+        <button id="btn-credits" class="btn btn-sm btn-icon btn-ghost" type="button" title="Credits & About CutKing">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- ================= MAIN WORKSPACE ================= -->
+    <main class="workspace">
+      <!-- LEFT PANE: ZERO-JUMP TRANSCRIPT EDITOR -->
+      <section class="pane transcript-pane" aria-label="Transcript Editor">
+        <div class="transcript-toolbar">
+          <div class="toolbar-group">
+            <span id="word-count-pill" class="stat-pill">0 words</span>
+            <button id="btn-proposals-toggle" class="toggle-chip warn-chip" type="button" hidden title="Click to review proposed cuts">
+              <span id="proposals-pill-text">Review 0 ▾</span>
+            </button>
+          </div>
+          <div class="toolbar-spacer"></div>
+          <div class="search-box" role="search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input id="search-input" type="text" placeholder="Search…" aria-label="Search transcript">
+            <span id="search-count" class="search-count"></span>
+            <button id="btn-search-prev" class="search-nav-btn" type="button" title="Previous match">‹</button>
+            <button id="btn-search-next" class="search-nav-btn" type="button" title="Next match">›</button>
+          </div>
+          <button id="btn-follow" class="toggle-chip" type="button" title="Scroll transcript with playhead during playback">Follow</button>
+          <button id="btn-dim-cuts" class="toggle-chip active" type="button" title="Dim and strike through cut words (zero layout shift)">Dim Cuts</button>
+          <button id="btn-collapse-cuts" class="toggle-chip" type="button" title="Hide cut words to preview reading flow">Collapse Cut</button>
+        </div>
+
+        <!-- Collapsible Proposed Cuts Review Drawer -->
+        <div id="proposals-drawer" class="proposals-drawer" hidden>
+          <div class="proposals-drawer-head">
+            <span id="proposals-drawer-summary">Proposed cuts for review (nothing cut until applied)</span>
+            <div class="toolbar-group">
+              <button id="btn-drawer-apply" class="btn btn-sm btn-primary" type="button">Apply All</button>
+              <button id="btn-drawer-clear" class="btn btn-sm" type="button">Clear</button>
+            </div>
+          </div>
+          <div id="proposals-list" class="proposals-list"></div>
+        </div>
+
+        <!-- ZERO-JUMP SCROLL CONTAINER (NO contenteditable!) -->
+        <div id="transcript-scroll" class="transcript-scroll">
+          <div id="transcript-content" class="transcript-content dim-cuts"></div>
+        </div>
+
+        <!-- CENTERED TRANSCRIPTION / MODEL DOWNLOAD LOADING CARD -->
+        <div id="center-loader" class="center-loader" hidden role="status" aria-live="polite">
+          <div class="center-loader-card">
+            <img class="center-loader-logo" src="/cutking-logo.png" alt="CutKing">
+            <div class="center-loader-badges">
+              <span id="center-loader-model" class="mini-badge">medium</span>
+              <span id="center-loader-gpu" class="mini-badge">CUDA ready</span>
+            </div>
+            <h3 id="center-loader-title" class="center-loader-title">Transcribing locally…</h3>
+            <div class="progress-bar center-loader-bar"><div id="center-loader-fill" class="progress-fill"></div></div>
+            <div class="progress-meta center-loader-meta">
+              <span id="center-loader-msg">Preparing…</span>
+              <span id="center-loader-pct">0%</span>
+            </div>
+            <div class="center-loader-actions">
+              <button id="btn-center-loader-bees" class="btn btn-sm" type="button" title="Toggle Rainbow Honey Bees">🐝 Bees</button>
+              <button id="btn-center-loader-cancel" class="btn btn-sm btn-danger-soft" type="button">Cancel</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT PANE: LIVE PREVIEW PLAYER + COMPACT CONTROLS (ZERO SCROLLBAR @ 1440×900!) -->
+      <aside id="right-pane" class="pane right-pane" aria-label="Preview and Editing Controls">
+        <div class="video-card">
+          <div class="video-stage">
+            <video id="preview-video" preload="metadata" playsinline></video>
+            <div id="video-placeholder" class="video-placeholder">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+              <span>Live cut-skipping preview appears here</span>
+            </div>
+          </div>
+          <div class="video-meta-bar">
+            <span id="active-word-status" class="video-active-word">Ready — open a video to begin</span>
+            <div class="video-badges">
+              <span id="badge-audio-mode" class="mini-badge" title="Live Web Audio fade engine">Fade ready</span>
+              <span id="badge-saved-top" class="mini-badge saved">Saved 0.0s</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="controls-card">
+          <div class="propose-actions propose-actions-top">
+            <button id="btn-find-proposals" class="btn btn-sm btn-primary" type="button" disabled>Find Proposed Cuts</button>
+            <button id="btn-apply-proposals" class="btn btn-sm btn-warn" type="button" disabled>Apply All (0)</button>
+            <button id="btn-clear-proposals" class="btn btn-sm" type="button" disabled>Clear</button>
+            <button id="btn-reset-cuts" class="btn btn-sm btn-danger-soft" type="button" title="Reset all proposed, applied, and manual cuts (undoable)" disabled>Reset</button>
+          </div>
+
+          <div class="section-label">
+            <span>Editing Profile</span>
+            <button id="btn-show-save-profile" class="btn btn-xs btn-ghost" type="button">+ Save Profile</button>
+          </div>
+          <div id="profiles-row" class="profiles-row"></div>
+          <form id="save-profile-form" class="save-profile-form" hidden>
+            <input id="save-profile-name" type="text" placeholder="Custom profile name…" maxlength="36" required>
+            <button class="btn btn-xs btn-primary" type="submit">Save</button>
+            <button id="btn-cancel-save-profile" class="btn btn-xs" type="button">Cancel</button>
+          </form>
+
+          <!-- Reworked "What to Cut" Color-Coded Row -->
+          <div class="what-to-cut-bar">
+            <span class="wtc-title">What to Cut</span>
+            <label class="wtc-check" title="Detect and trim long pauses">
+              <input id="chk-cut-silences" type="checkbox" checked>
+              <span class="cat-dot dot-silence" aria-hidden="true"></span>
+              <span>Silences</span>
+              <span class="help-tip" tabindex="0" data-tip="Finds dead-air pauses longer than Minimum Silence. Never cuts over spoken words.">?</span>
+            </label>
+            <label class="wtc-check" title="Detect hesitation fillers like um, uh, er">
+              <input id="chk-cut-fillers" type="checkbox" checked>
+              <span class="cat-dot dot-filler" aria-hidden="true"></span>
+              <span>Fillers</span>
+              <span class="help-tip" tabindex="0" data-tip="Flags hesitation words (um, uh, er, erm, hmm). Pause-aware by default so fast speech stays natural.">?</span>
+            </label>
+            <label class="wtc-check" title="Detect unnecessary conversational words (off by default)">
+              <input id="chk-cut-unnecessary" type="checkbox">
+              <span class="cat-dot dot-unnecessary" aria-hidden="true"></span>
+              <span>Unnecessary</span>
+              <span class="help-tip" tabindex="0" data-tip="Optional list (like, basically, actually, literally, you know). Off by default so meaning is preserved.">?</span>
+            </label>
+            <div class="wtc-profanity-group">
+              <label class="wtc-check" title="Detect profanity using the hidden built-in filter (off by default)">
+                <input id="chk-cut-profanity" type="checkbox">
+                <span class="cat-dot dot-profanity" aria-hidden="true"></span>
+                <span>Profanity</span>
+                <span class="help-tip" tabindex="0" data-tip="Uses a hidden built-in word list (plus any custom words you add in Advanced Detection). Sensitive words are never shown on screen.">?</span>
+              </label>
+              <div class="wtc-profanity-mode" role="group" aria-label="Profanity action">
+                <button id="btn-prof-mode-beep" class="wtc-mode-btn active" type="button" title="Keep the footage and replace the sound with a 1 kHz censor beep">Beep</button>
+                <button id="btn-prof-mode-cut" class="wtc-mode-btn" type="button" title="Cut the video and audio segment out completely">Cut</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="sliders-grid">
+            <div class="slider-row">
+              <div class="slider-head">
+                <label for="sl-min-silence">Minimum Silence to Cut <span class="help-tip" tabindex="0" data-tip="Shortest pause that CutKing will propose cutting. Lower values make pacing faster.">?</span></label>
+                <span id="val-min-silence" class="slider-val">0.55s</span>
+              </div>
+              <input id="sl-min-silence" type="range" min="0.15" max="3.00" step="0.05" value="0.55">
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <label for="sl-keep-pause">Pause to Leave <span class="help-tip" tabindex="0" data-tip="Natural breathing room left behind whenever a long silence is shortened.">?</span></label>
+                <span id="val-keep-pause" class="slider-val">0.20s</span>
+              </div>
+              <input id="sl-keep-pause" type="range" min="0.00" max="1.50" step="0.05" value="0.20">
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <label for="sl-word-pad">Word Padding <span class="help-tip" tabindex="0" data-tip="Extra safety cushion kept before and after each spoken word so beginnings and endings never clip.">?</span></label>
+                <span id="val-word-pad" class="slider-val">60 ms</span>
+              </div>
+              <input id="sl-word-pad" type="range" min="0" max="250" step="5" value="60">
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-head">
+                <label for="sl-fade-ms">Audio Fade at Cuts <span class="help-tip" tabindex="0" data-tip="Smooth cross-fade length at each cut boundary to prevent pops and clicks on headphones.">?</span></label>
+                <span id="val-fade-ms" class="slider-val">20 ms</span>
+              </div>
+              <input id="sl-fade-ms" type="range" min="0" max="150" step="5" value="20">
+              <div class="quick-chips">
+                <button class="quick-chip fade-preset" type="button" data-fade="0">0 ms</button>
+                <button class="quick-chip fade-preset active" type="button" data-fade="20">20 ms</button>
+                <button class="quick-chip fade-preset" type="button" data-fade="100">100 ms Headphone</button>
+              </div>
+            </div>
+          </div>
+
+          <details class="advanced-box">
+            <summary>Advanced Detection</summary>
+            <div class="advanced-body">
+              <div class="slider-row">
+                <div class="slider-head">
+                  <label for="sl-threshold-db">Silence Threshold (dB) <span class="help-tip" tabindex="0" data-tip="Audio louder than this level counts as speech. Lower it (e.g. -45 dB) for quiet microphones.">?</span></label>
+                  <span id="val-threshold-db" class="slider-val">-38 dB</span>
+                </div>
+                <input id="sl-threshold-db" type="range" min="-55" max="-20" step="1" value="-38">
+              </div>
+              <label class="check-row">
+                <input id="chk-filler-require-pause" type="checkbox" checked>
+                <span>Only cut fillers with a pause <span class="help-tip" tabindex="0" data-tip="Prevents chopping words like 'like' or 'um' out of rapid continuous speech. Only proposes them when separated by a pause.">?</span></span>
+              </label>
+              <div class="slider-row">
+                <div class="slider-head">
+                  <label for="sl-filler-min-pause">Min Pause Around Filler</label>
+                  <span id="val-filler-min-pause" class="slider-val">0.00s</span>
+                </div>
+                <input id="sl-filler-min-pause" type="range" min="0.00" max="0.50" step="0.02" value="0.00">
+              </div>
+              <div>
+                <label class="field-label" for="ta-fillers">Filler words (Yellow, comma-separated)</label>
+                <textarea id="ta-fillers" class="filler-textarea" placeholder="um, uh, er, erm, hmm"></textarea>
+              </div>
+              <div>
+                <label class="field-label" for="ta-unnecessary">Unnecessary words (Blue, comma-separated)</label>
+                <textarea id="ta-unnecessary" class="filler-textarea" placeholder="like, basically, actually, literally, you know"></textarea>
+              </div>
+              <div class="profanity-box">
+                <div class="profanity-box-head">
+                  <span class="field-label">Profanity Filter (Hidden List)</span>
+                  <span id="profanity-filter-status" class="mini-badge">Hidden filter active</span>
+                </div>
+                <div class="profanity-freq-row">
+                  <label for="sel-beep-freq">Beep Tone</label>
+                  <select id="sel-beep-freq" class="select-input select-xs">
+                    <option value="800">800 Hz (Warm)</option>
+                    <option value="1000" selected>1,000 Hz (TV Classic)</option>
+                    <option value="1200">1,200 Hz (Bright)</option>
+                    <option value="1500">1,500 Hz (Sharp)</option>
+                  </select>
+                </div>
+                <div class="profanity-add-row">
+                  <input id="inp-add-profanity" type="text" placeholder="Add word(s) to hidden filter…" autocomplete="off" spellcheck="false" aria-label="Add word or phrase to hidden profanity filter">
+                  <button id="btn-add-profanity" class="btn btn-xs btn-primary" type="button">Add</button>
+                  <button id="btn-clear-custom-profanity" class="btn btn-xs btn-ghost" type="button" hidden title="Remove custom words you added (keeps built-in filter)">Clear Custom</button>
+                </div>
+                <div id="profanity-add-msg" class="profanity-add-msg" hidden></div>
+                <p class="profanity-disclaimer">The profanity list is intentionally hidden to keep the workspace comfortable for everyone. Not every profane word, variation, or mis-transcribed term will always be detected, so viewer discretion is advised.</p>
+              </div>
+            </div>
+          </details>
+        </div>
+      </aside>
+    </main>
+
+    <!-- ================= BOTTOM PREMIERE-STYLE WAVEFORM TIMELINE ================= -->
+    <footer class="timeline-dock" aria-label="Waveform Timeline">
+      <div class="transport-bar">
+        <div class="transport-left">
+          <div class="time-metric"><span>Orig</span><strong id="metric-orig">0:00.0</strong></div>
+          <div class="time-metric"><span>Edit</span><strong id="metric-edited">0:00.0</strong></div>
+          <div class="time-metric saved"><span>Saved</span><strong id="metric-saved">0.0s (0%)</strong></div>
+          <div class="cut-legend" aria-label="Cut color legend">
+            <span><i class="cat-dot dot-silence"></i>Silences</span>
+            <span><i class="cat-dot dot-filler"></i>Fillers</span>
+            <span><i class="cat-dot dot-unnecessary"></i>Unnecessary</span>
+            <span><i class="cat-dot dot-profanity"></i>Profanity</span>
+            <span><i class="cat-dot dot-manual"></i>Manual</span>
+          </div>
+        </div>
+
+        <div class="transport-center">
+          <button id="btn-prev-cut" class="btn btn-sm btn-icon" type="button" title="Previous cut (Shift+Left)" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg>
+          </button>
+          <button id="btn-step-back" class="btn btn-sm btn-icon" type="button" title="Step back 1 frame (Left)" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="18 19 10 12 18 5 18 19"/><line x1="7" y1="6" x2="7" y2="18"/></svg>
+          </button>
+          <button id="btn-play-pause" class="btn btn-sm btn-primary btn-play-clock" type="button" title="Play (Space)" aria-pressed="false" disabled>
+            <svg id="icon-play" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            <svg id="icon-pause" viewBox="0 0 24 24" fill="currentColor" hidden><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            <span id="play-pause-label">Play</span>
+            <span id="playhead-clock">0:00.0</span>
+          </button>
+          <button id="btn-step-fwd" class="btn btn-sm btn-icon" type="button" title="Step forward 1 frame (Right)" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 5 14 12 6 19 6 5"/><line x1="17" y1="6" x2="17" y2="18"/></svg>
+          </button>
+          <button id="btn-next-cut" class="btn btn-sm btn-icon" type="button" title="Next cut (Shift+Right)" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
+          </button>
+          <div class="topbar-divider"></div>
+          <button id="btn-mark-in" class="btn btn-sm btn-mark" type="button" title="Mark In (I)" aria-label="Mark In (I)" disabled>
+            <span class="mark-glyph" aria-hidden="true">{</span>
+          </button>
+          <button id="btn-mark-out" class="btn btn-sm btn-mark" type="button" title="Mark Out (O)" aria-label="Mark Out (O)" disabled>
+            <span class="mark-glyph" aria-hidden="true">}</span>
+          </button>
+          <button id="btn-snap-frames" class="btn btn-sm btn-snap active" type="button" title="Snap marks, frame-steps &amp; cut handles to video frames" aria-pressed="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v7a6 6 0 0 0 12 0V3"/><line x1="4" y1="7" x2="8" y2="7"/><line x1="16" y1="7" x2="20" y2="7"/></svg>
+            <span class="label-hide-md">Snap</span>
+          </button>
+          <button id="btn-sel-cut" class="btn btn-sm btn-danger-soft" type="button" title="Cut selection (Delete)" disabled>Cut</button>
+          <button id="btn-sel-restore" class="btn btn-sm" type="button" title="Restore selection or cut at playhead (R)" disabled>Restore</button>
+        </div>
+
+        <div class="transport-right">
+          <span id="timeline-fade-badge" class="mini-badge">20 ms fade</span>
+          <button id="btn-zoom-out" class="btn btn-sm btn-icon" type="button" title="Zoom out">−</button>
+          <button id="btn-zoom-fit" class="btn btn-sm" type="button" title="Fit entire timeline">Fit</button>
+          <button id="btn-zoom-in" class="btn btn-sm btn-icon" type="button" title="Zoom in">+</button>
+        </div>
+      </div>
+
+      <div class="waveform-wrap">
+        <canvas id="waveform-canvas"></canvas>
+        <div id="wave-tooltip" class="wave-tooltip" hidden></div>
+        <div id="wave-range-pill" class="wave-range-pill" hidden>
+          <span id="wave-range-label">0.0s</span>
+          <button id="btn-wave-cut-range" class="btn btn-xs btn-danger-soft" type="button">Cut</button>
+          <button id="btn-wave-beep-range" class="btn btn-xs btn-profanity-soft" type="button" title="Keep footage and replace audio with a censor beep">Beep</button>
+          <button id="btn-wave-keep-range" class="btn btn-xs" type="button">Restore</button>
+          <button id="btn-wave-play-range" class="btn btn-xs btn-primary" type="button">Play</button>
+          <button id="btn-wave-clear-range" class="btn btn-xs btn-ghost" type="button">Clear</button>
+        </div>
+      </div>
+
+      <div id="wave-scrollbar" class="wave-scrollbar" role="scrollbar" aria-label="Timeline horizontal scrollbar">
+        <div id="wave-scrollbar-thumb" class="wave-scrollbar-thumb is-fit"></div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- ================= RAINBOW HONEY BEES OVERLAY ================= -->
+  <canvas id="bees-canvas" class="bees-canvas" hidden></canvas>
+  <div id="bees-badge" class="bees-badge" hidden>
+    <span class="bees-badge-top">🍯 Rainbow Honey Fed: <strong data-bee-count>0</strong></span>
+    <span class="bees-badge-sub" data-bee-label>Click a bee to feed it!</span>
+  </div>
+
+  <!-- ================= SHARED FIXED HELP TOOLTIP ================= -->
+  <div id="help-tooltip" class="help-tooltip" hidden role="tooltip"></div>
+
+  <!-- ================= FLOATING WORD ACTION POPOVER ================= -->
+  <div id="word-popover" class="word-popover" hidden role="dialog" aria-label="Word actions">
+    <div class="wp-meta">
+      <span id="wp-title">Word</span>
+      <span id="wp-time">0:00.0</span>
+    </div>
+    <div class="wp-row">
+      <button id="wp-play" class="btn btn-sm" type="button">Play</button>
+      <button id="wp-cut" class="btn btn-sm btn-danger-soft" type="button">Cut</button>
+      <button id="wp-beep" class="btn btn-sm btn-profanity-soft" type="button" title="Keep footage and replace sound with a censor beep">Beep</button>
+      <button id="wp-restore" class="btn btn-sm" type="button">Restore</button>
+      <button id="wp-edit-btn" class="btn btn-sm" type="button">Correct</button>
+      <button id="wp-clear" class="btn btn-sm btn-ghost" type="button">Clear</button>
+    </div>
+    <div id="wp-proposal-row" class="wp-row" hidden>
+      <button id="wp-accept-prop" class="btn btn-sm btn-warn" type="button">Apply Proposal</button>
+      <button id="wp-dismiss-prop" class="btn btn-sm" type="button">Dismiss</button>
+    </div>
+    <form id="wp-edit-form" class="wp-edit-row" hidden>
+      <input id="wp-edit-input" type="text" placeholder="Corrected word text…">
+      <button class="btn btn-sm btn-primary" type="submit">Save</button>
+    </form>
+  </div>
+
+  <!-- ================= WHISPER MODEL, PRE-DOWNLOAD & GPU POPOVER ================= -->
+  <div id="whisper-popover" class="popover whisper-popover" hidden role="dialog" aria-label="Transcription settings">
+    <div class="popover-title">
+      <span>Local Whisper Transcription</span>
+      <span id="device-badge" class="mini-badge">Checking…</span>
+    </div>
+    <label class="check-row gpu-row">
+      <input id="chk-whisper-gpu" type="checkbox" checked>
+      <span>Use GPU acceleration (CUDA / NVENC) <span class="help-tip" tabindex="0" data-tip="Uses your NVIDIA GPU for fast CUDA transcription and NVENC MP4 exports. Falls back safely to CPU if unavailable.">?</span></span>
+    </label>
+    <div id="gpu-status-line" class="gpu-status-line">Checking hardware acceleration…</div>
+    <div id="cuda-download-box" class="cuda-download-box" hidden>
+      <div class="cuda-dl-text">NVIDIA GPU detected! Download the optional cuBLAS pack for fast GPU transcription (cuDNN is not needed).</div>
+      <button id="btn-open-cuda-modal" class="btn btn-xs btn-primary" type="button">Download NVIDIA CUDA Pack (~528 MB)</button>
+    </div>
+    <div id="cuda-local-row" class="cuda-local-row" hidden>
+      <span class="mini-badge gpu-ready">Local CUDA pack installed</span>
+      <button id="btn-remove-cuda" class="btn btn-xs btn-danger-soft" type="button">Remove GPU Pack</button>
+    </div>
+    <div>
+      <label class="field-label" for="whisper-model">Active Model (100% offline after download)</label>
+      <select id="whisper-model" class="select-input"></select>
+    </div>
+    <div>
+      <label class="field-label" for="whisper-lang">Language</label>
+      <select id="whisper-lang" class="select-input">
+        <option value="">Auto-detect</option>
+        <option value="en">English</option>
+        <option value="es">Spanish</option>
+        <option value="fr">French</option>
+        <option value="de">German</option>
+        <option value="it">Italian</option>
+        <option value="pt">Portuguese</option>
+        <option value="nl">Dutch</option>
+        <option value="ja">Japanese</option>
+        <option value="zh">Chinese</option>
+      </select>
+    </div>
+    <div>
+      <div class="field-label">Pre-download Models (works with no video open)</div>
+      <div id="model-download-list" class="model-download-list"></div>
+    </div>
+    <button id="btn-run-transcribe" class="btn btn-primary" type="button" disabled>Transcribe Video</button>
+  </div>
+
+  <!-- ================= DEDICATED VIEW POPUP (OCTOKING READER INSPIRED) ================= -->
+  <div id="view-popover" class="popover view-popover" hidden role="dialog" aria-label="View and reading comfort">
+    <div class="popover-title">
+      <span>View &amp; Reading Comfort</span>
+      <button id="btn-view-reset-font" class="btn btn-xs btn-ghost" type="button">Reset (16px)</button>
+    </div>
+    <div id="theme-grid" class="theme-grid"></div>
+    <div>
+      <div class="slider-head">
+        <label for="sl-tr-font-size">Font Size</label>
+        <div class="font-size-stepper">
+          <button id="btn-font-dec" class="btn btn-xs" type="button" title="Decrease font size">A−</button>
+          <span id="val-tr-font-size" class="slider-val">16px</span>
+          <button id="btn-font-inc" class="btn btn-xs" type="button" title="Increase font size">A+</button>
+        </div>
+      </div>
+      <input id="sl-tr-font-size" type="range" min="14" max="26" step="1" value="16">
+    </div>
+    <div>
+      <span class="field-label">Column Width</span>
+      <div id="seg-col-width" class="segmented">
+        <button class="seg-btn" type="button" data-cw="narrow">Narrow</button>
+        <button class="seg-btn active" type="button" data-cw="comfort">Comfort</button>
+        <button class="seg-btn" type="button" data-cw="wide">Wide</button>
+      </div>
+    </div>
+    <div>
+      <span class="field-label">Line Spacing</span>
+      <div id="seg-line-height" class="segmented">
+        <button class="seg-btn" type="button" data-lh="1.35">Single</button>
+        <button class="seg-btn active" type="button" data-lh="1.55">Normal</button>
+        <button class="seg-btn" type="button" data-lh="1.90">1.5x</button>
+        <button class="seg-btn" type="button" data-lh="2.30">Double</button>
+      </div>
+    </div>
+    <div>
+      <span class="field-label">New-Line / Paragraph Spacing</span>
+      <div id="seg-para-spacing" class="segmented">
+        <button class="seg-btn active" type="button" data-ps="normal">Normal</button>
+        <button class="seg-btn" type="button" data-ps="1.5x">1.5x</button>
+        <button class="seg-btn" type="button" data-ps="double">Double</button>
+      </div>
+    </div>
+    <div>
+      <span class="field-label">Font Family</span>
+      <div id="seg-font-family" class="segmented">
+        <button class="seg-btn active" type="button" data-ff="sans">Clean Sans</button>
+        <button class="seg-btn" type="button" data-ff="rounded">Rounded</button>
+        <button class="seg-btn" type="button" data-ff="serif">Serif</button>
+        <button class="seg-btn" type="button" data-ff="mono">Mono</button>
+      </div>
+    </div>
+    <div>
+      <span class="field-label">Line Colouring (Dyslexia) <span class="help-tip" tabindex="0" data-tip="Colours each visual line in place without shifting layout, making long transcripts easier to track with your eyes. Off by default.">?</span></span>
+      <div id="seg-line-colors" class="segmented">
+        <button class="seg-btn active" type="button" data-lc="off">Off</button>
+        <button class="seg-btn" type="button" data-lc="alternating">Alternating</button>
+        <button class="seg-btn" type="button" data-lc="rainbow">Rainbow Lines</button>
+      </div>
+    </div>
+    <div>
+      <span class="field-label">Waveform Colour <span class="help-tip" tabindex="0" data-tip="Theme matches your active colour palette. Volume Rainbow maps loudness from red (quiet) through orange, yellow, green, cyan, blue, and violet (loudest).">?</span></span>
+      <div id="seg-wave-color" class="segmented">
+        <button class="seg-btn active" type="button" data-wc="theme">Theme</button>
+        <button class="seg-btn" type="button" data-wc="rainbow">Volume Rainbow</button>
+      </div>
+    </div>
+    <label class="check-row">
+      <input id="chk-break-6-lines" type="checkbox" checked>
+      <span>Double line break every 6 lines <span class="help-tip" tabindex="0" data-tip="Adds a calm blank breathing gap after every 6 visual lines inside long paragraphs so reading feels easier.">?</span></span>
+    </label>
+    <label class="check-row">
+      <input id="chk-open-spacing" type="checkbox">
+      <span>Open Letter &amp; Word Spacing (Dyslexia)</span>
+    </label>
+    <label class="check-row">
+      <input id="chk-bees-enabled" type="checkbox" checked>
+      <span>Show Rainbow Honey Bees while waiting</span>
+    </label>
+  </div>
+
+  <!-- ================= PREMIERE-STYLE AUDIO GAIN MODAL ================= -->
+  <div id="audio-gain-backdrop" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="audio-gain-title">
+    <div class="modal modal-compact">
+      <div class="modal-header">
+        <h2 id="audio-gain-title">Audio Gain</h2>
+        <button id="btn-gain-close" class="btn btn-sm btn-icon btn-ghost" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="peak-readout-card">
+          <span>Peak Amplitude:</span>
+          <strong id="gain-peak-readout">—</strong>
+        </div>
+
+        <div class="gain-modes" role="radiogroup" aria-label="Audio Gain mode">
+          <label class="gain-option">
+            <input type="radio" name="gain-mode" value="off" checked>
+            <span>Off (Original volume)</span>
+          </label>
+          <label class="gain-option">
+            <input type="radio" name="gain-mode" value="adjust_gain">
+            <span>Adjust Gain by:</span>
+            <input id="gain-input-adjust" class="gain-db-input" type="number" step="0.5" min="-24" max="24" value="0.0">
+            <span class="gain-unit">dB</span>
+          </label>
+          <label class="gain-option">
+            <input type="radio" name="gain-mode" value="normalize_max">
+            <span>Normalize Max Peak to:</span>
+            <input id="gain-input-max" class="gain-db-input" type="number" step="0.5" min="-24" max="0" value="0.0">
+            <span class="gain-unit">dB</span>
+          </label>
+          <label class="gain-option">
+            <input type="radio" name="gain-mode" value="normalize_peaks">
+            <span>Normalize All Peaks to:</span>
+            <input id="gain-input-peaks" class="gain-db-input" type="number" step="0.5" min="-24" max="0" value="0.0">
+            <span class="gain-unit">dB</span>
+          </label>
+          <label class="gain-option">
+            <input type="radio" name="gain-mode" value="loudnorm">
+            <span>YouTube Loudness (−14 LUFS)</span>
+          </label>
+        </div>
+
+        <div class="reassure-note">
+          Applies smoothly during live preview and cleanly during export (zero A/V drift).
+          <span class="help-tip" tabindex="0" data-tip="Normalise All Peaks boosts quiet recordings toward your target dB with soft peak limiting so they sound clear without clipping.">?</span>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-gain-cancel" class="btn" type="button">Cancel</button>
+        <button id="btn-gain-ok" class="btn btn-primary" type="button">OK</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= EXPORT MODAL ================= -->
+  <div id="export-modal-backdrop" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="export-modal-title">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="export-modal-title">Export Edited Media</h2>
+        <button id="btn-export-close" class="btn btn-sm btn-icon btn-ghost" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="export-tabs" role="tablist">
+          <button class="export-tab active" type="button" data-tab="video" role="tab">Video</button>
+          <button class="export-tab" type="button" data-tab="audio" role="tab">Audio</button>
+          <button class="export-tab" type="button" data-tab="transcript" role="tab">Transcript</button>
+        </div>
+
+        <div class="summary-grid">
+          <div class="summary-card"><span>Original</span><strong id="exp-orig">0:00.0</strong></div>
+          <div class="summary-card"><span>Cuts</span><strong id="exp-cuts">0</strong></div>
+          <div class="summary-card"><span>Edited</span><strong id="exp-edited">0:00.0</strong></div>
+          <div class="summary-card"><span>Audio Fade</span><strong id="exp-fade">20 ms</strong></div>
+        </div>
+
+        <div id="exp-gain-badge-row" class="exp-badge-row">
+          <span id="exp-gain-badge" class="mini-badge">Audio Gain: Off</span>
+          <span id="exp-gpu-badge" class="mini-badge">Checking GPU…</span>
+        </div>
+
+        <div id="exp-panel-video">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+            <div>
+              <label class="field-label" for="exp-video-fmt">Format</label>
+              <select id="exp-video-fmt" class="select-input">
+                <option value="mp4">MP4 (H.264 / AAC)</option>
+                <option value="webm">WebM (VP9 / Opus)</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="exp-video-res">Resolution</label>
+              <select id="exp-video-res" class="select-input">
+                <option value="original">Original</option>
+                <option value="2160p">4K (2160p)</option>
+                <option value="1080p">1080p HD</option>
+                <option value="720p">720p</option>
+              </select>
+            </div>
+          </div>
+          <label class="check-row" style="margin-top:8px;">
+            <input id="chk-exp-gpu" type="checkbox" checked>
+            <span>Use GPU acceleration (CUDA / NVENC) <span class="help-tip" tabindex="0" data-tip="Encodes MP4 exports with NVIDIA NVENC for much faster rendering, with automatic libx264 fallback.">?</span></span>
+          </label>
+        </div>
+
+        <div id="exp-panel-audio" hidden>
+          <label class="field-label" for="exp-audio-fmt">Audio Format</label>
+          <select id="exp-audio-fmt" class="select-input">
+            <option value="wav">WAV (Lossless PCM)</option>
+            <option value="mp3">MP3 (High quality)</option>
+            <option value="m4a">M4A (AAC)</option>
+          </select>
+        </div>
+
+        <div id="exp-panel-transcript" hidden>
+          <label class="field-label" for="exp-tr-fmt">Transcript Format (retimed to edited video)</label>
+          <select id="exp-tr-fmt" class="select-input">
+            <option value="srt">SRT Subtitles (.srt)</option>
+            <option value="vtt">WebVTT Captions (.vtt)</option>
+            <option value="txt">Plain Text (.txt)</option>
+            <option value="md">Markdown (.md)</option>
+            <option value="json">Structured JSON (.json)</option>
+          </select>
+        </div>
+
+        <div id="exp-path-section">
+          <label class="field-label" for="exp-output-path">Output Path</label>
+          <div class="path-picker-row">
+            <input id="exp-output-path" class="text-input" type="text" placeholder="Choose where to save…">
+            <button id="btn-exp-browse" class="btn" type="button">Browse…</button>
+          </div>
+        </div>
+
+        <div class="reassure-note">
+          CutKing never alters or overwrites your original video file.
+        </div>
+
+        <div id="exp-progress-wrap" class="progress-wrap" hidden>
+          <div class="progress-bar"><div id="exp-progress-fill" class="progress-fill"></div></div>
+          <div class="progress-meta">
+            <span id="exp-progress-msg">Preparing export…</span>
+            <span id="exp-progress-pct">0%</span>
+          </div>
+        </div>
+
+        <div id="exp-congrats-banner" class="congrats-banner" hidden role="status">
+          <div class="congrats-title">File exported! Congratulations!</div>
+          <div id="exp-congrats-sub" class="congrats-sub">Your edited media is ready and your original file is untouched.</div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-exp-reveal" class="btn" type="button" hidden>Show in Explorer</button>
+        <button id="btn-exp-cancel-job" class="btn btn-danger-soft" type="button" hidden>Cancel Export</button>
+        <button id="btn-exp-download" class="btn" type="button" hidden>Download File</button>
+        <button id="btn-exp-start" class="btn btn-primary" type="button">Export Now</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= CREDITS & ABOUT MODAL ================= -->
+  <div id="credits-modal-backdrop" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="credits-modal-title">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="credits-modal-title">About CutKing</h2>
+        <button id="btn-credits-close" class="btn btn-sm btn-icon btn-ghost" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body credits-body">
+        <img class="credits-icon" src="/cutking-logo.png" alt="CutKing logo">
+        <p style="margin:0;font-size:14.5px;font-weight:700;">CutKing v2.5 — Edit video as calmly as reading text</p>
+        <p style="margin:0;color:var(--text-muted);font-size:13px;line-height:1.55;max-width:430px;">
+          Built by <strong>David William Beck</strong> and <strong>Antigravity</strong> as part of the King Suite alongside <strong>PasteKing</strong> and <strong>SpeakKing</strong>.
+        </p>
+        <div class="reassure-note" style="width:100%;">
+          100% offline — your videos, audio, and transcripts never leave your PC.
+        </div>
+        <div class="credits-links">
+          <a class="credits-link" href="https://www.dwbeck.com" target="_blank" rel="noopener noreferrer">dwbeck.com</a>
+          <a class="credits-link" href="https://www.dwbeck.com/blog/pasteking.html" target="_blank" rel="noopener noreferrer">PasteKing Blog</a>
+          <a class="credits-link" href="https://www.paypal.me/dwbeck" target="_blank" rel="noopener noreferrer">Support via PayPal</a>
+          <a class="credits-link" href="https://www.dwbeck.com/memorial_website" target="_blank" rel="noopener noreferrer">Jules Webpage</a>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-credits-ok" class="btn btn-primary" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= ACTIVE JOB BANNER (TRANSCRIBE / MODEL DOWNLOAD) ================= -->
+  <div id="job-banner" class="job-banner" hidden role="status" aria-live="polite">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+      <strong id="job-banner-title" style="font-size:12.5px;">Working locally…</strong>
+      <div style="display:flex;align-items:center;gap:4px;">
+        <button id="btn-job-bees" class="btn btn-xs btn-ghost" type="button" title="Toggle Rainbow Honey Bees">🐝</button>
+        <button id="btn-job-cancel" class="btn btn-xs btn-danger-soft" type="button">Cancel</button>
+      </div>
+    </div>
+    <div class="progress-bar"><div id="job-banner-fill" class="progress-fill"></div></div>
+    <div class="progress-meta">
+      <span id="job-banner-msg">Starting…</span>
+      <span id="job-banner-pct">0%</span>
+    </div>
+  </div>
+
+  <!-- ================= NVIDIA CUDA LICENCE ACCEPTANCE MODAL ================= -->
+  <div id="cuda-license-modal-backdrop" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="cuda-lic-title">
+    <div class="modal" style="max-width: 520px;">
+      <div class="modal-header">
+        <h2 id="cuda-lic-title">Optional NVIDIA GPU Acceleration Pack</h2>
+        <button id="btn-cuda-lic-close" class="btn btn-sm btn-icon btn-ghost" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body cuda-lic-body">
+        <p class="cuda-lic-intro">CutKing does <strong>not</strong> bundle proprietary NVIDIA files. To enable faster GPU transcription on your NVIDIA card, CutKing can download the pinned official <strong>cuBLAS</strong> runtime directly from PyPI. (Empirical testing confirmed <strong>cuDNN is not needed</strong> and is not downloaded.)</p>
+        <div class="cuda-lic-details">
+          <div><span>Package:</span> <strong id="cuda-lic-pkg">nvidia-cublas-cu12==12.9.2.10</strong></div>
+          <div><span>Download size:</span> <strong id="cuda-lic-size">~528 MB</strong></div>
+          <div><span>Licence:</span> <strong id="cuda-lic-name">NVIDIA CUDA Toolkit EULA</strong></div>
+          <div><span>Pinned SHA-256:</span> <code id="cuda-lic-sha" class="cuda-lic-sha">—</code></div>
+          <div><span>Official terms:</span> <a id="cuda-lic-link" href="https://docs.nvidia.com/cuda/eula/index.html" target="_blank" rel="noopener noreferrer">Read NVIDIA CUDA Toolkit EULA</a></div>
+        </div>
+        <p class="cuda-lic-note">This download is governed by NVIDIA's proprietary licence (not CutKing's MIT licence). The full <code>License.txt</code> from the wheel is saved locally inside <code>data/cuda_libs/licenses/</code>. You can remove this pack anytime, and CutKing works smoothly on CPU without it.</p>
+        <label class="check-row cuda-lic-accept-row">
+          <input id="chk-accept-nvidia-eula" type="checkbox">
+          <span>I have read and accept the NVIDIA CUDA Toolkit End User License Agreement.</span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-cuda-lic-cancel" class="btn btn-sm" type="button">Cancel</button>
+        <button id="btn-cuda-lic-accept" class="btn btn-sm btn-primary" type="button" disabled>Accept &amp; Download</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= CELEBRATION TOAST BANNER ================= -->
+  <div id="congrats-toast" class="congrats-toast" hidden role="status" aria-live="polite">
+    <div class="congrats-toast-text">
+      <strong>File exported! Congratulations!</strong>
+      <span id="congrats-toast-sub">Your edited media is saved cleanly.</span>
+    </div>
+    <button id="btn-congrats-reveal" class="btn btn-sm btn-primary" type="button" hidden>Show in Explorer</button>
+    <button id="btn-congrats-dismiss" class="btn btn-sm btn-icon btn-ghost" type="button" aria-label="Dismiss">✕</button>
+  </div>
+
+  <!-- ================= TOAST ================= -->
+  <div id="toast" class="toast" hidden role="status" aria-live="polite"></div>
+
+  <!-- ================= DRAG-AND-DROP OVERLAY ================= -->
+  <div id="drop-overlay" class="drop-overlay" hidden>
+    <div class="drop-card">
+      <h3>Drop media or project file</h3>
+      <p>CutKing opens local files via Windows native picker or path input.</p>
+    </div>
+  </div>
+
+  <!-- ================= WEB STARTUP SPLASH ================= -->
+  <div id="boot-splash" class="boot-splash" role="status" aria-live="polite" aria-label="Starting CutKing">
+    <div class="boot-splash-card">
+      <div class="boot-splash-banner">
+        <img src="/splash-art.png" alt="CutKing banner">
+      </div>
+      <div class="boot-splash-body">
+        <div class="boot-splash-brand">
+          <img src="/cutking-logo.png" alt="CutKing logo">
+          <div>
+            <strong>CutKing</strong>
+            <span>Edit video as calmly as reading text</span>
+          </div>
+        </div>
+        <div class="boot-splash-bar"><div class="boot-splash-fill"></div></div>
+        <div id="boot-splash-status" class="boot-splash-status">Starting local engine &amp; GPU…</div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/themes.js"></script>
+  <script src="/bees.js"></script>
+  <script src="/player.js"></script>
+  <script src="/waveform.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

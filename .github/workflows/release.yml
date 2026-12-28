@@ -1,0 +1,199 @@
+name: Build & Attach Linux/macOS Releases
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to attach builds to (e.g. v2.8.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    name: Linux x64 (Executable + ZIP + tar.gz)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install system dependencies for pywebview & packaging
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-3-0 \
+            libwebkit2gtk-4.1-0 || sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.0-37
+          sudo apt-get install -y --no-install-recommends \
+            python3-gi \
+            gir1.2-gtk-3.0 \
+            gir1.2-webkit2-4.1 || true
+          sudo apt-get install -y --no-install-recommends xz-utils zip
+
+      - name: Install Python dependencies + PyInstaller (no NVIDIA packages)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build CutKing with PyInstaller
+        run: python -m PyInstaller --clean --noconfirm packaging/cutking.spec
+
+      - name: Bundle static GPLv3 FFmpeg (Linux x64) + legal notices
+        run: |
+          mkdir -p dist/CutKing/ffmpeg tmp_ff
+          curl -fsSL -o tmp_ff/ffmpeg.tar.xz \
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz"
+          tar -xf tmp_ff/ffmpeg.tar.xz -C tmp_ff
+          cp tmp_ff/ffmpeg-*-linux64-gpl/bin/ffmpeg dist/CutKing/ffmpeg/ffmpeg
+          cp tmp_ff/ffmpeg-*-linux64-gpl/bin/ffprobe dist/CutKing/ffmpeg/ffprobe
+          chmod +x dist/CutKing/ffmpeg/ffmpeg dist/CutKing/ffmpeg/ffprobe dist/CutKing/CutKing
+          rm -rf tmp_ff
+          cp LICENSE packaging/LICENSE.GPLv3 THIRD_PARTY_NOTICES.md packaging/FFMPEG_SOURCE_NOTICE.txt dist/CutKing/
+
+      - name: Verify ZERO NVIDIA binaries & GPLv3 compliance
+        run: python packaging/verify_bundle_clean.py dist/CutKing --check-gpl-bundle
+
+      - name: Smoke-test Linux executable
+        run: |
+          ./dist/CutKing/CutKing --headless --port 18765 > /tmp/ck.log 2>&1 &
+          CK_PID=$!
+          trap "kill $CK_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18765/api/health > /tmp/ck_health.json 2>/dev/null; then
+              break
+            fi
+            sleep 0.5
+          done
+          cat /tmp/ck_health.json
+          python - <<'PY'
+          import json
+          h = json.load(open("/tmp/ck_health.json"))
+          assert h["status"] == "ok", h
+          assert h["has_ffmpeg"] is True, h
+          assert h["profanity_stats"]["builtin_count"] >= 800, h
+          print("LINUX SMOKE TEST OK")
+          PY
+
+      - name: Package tar.gz and zip archives
+        id: pkg
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          mkdir -p out
+          cp launch_cutking.sh dist/CutKing/
+          chmod +x dist/CutKing/launch_cutking.sh
+          tar -C dist -czf "out/CutKing-${TAG}-linux-x64.tar.gz" CutKing
+          (cd dist && zip -qr "../out/CutKing-${TAG}-linux-x64.zip" CutKing)
+          ls -lh out/
+
+      - name: Upload Linux archives to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.pkg.outputs.tag }}"
+          gh release upload "$TAG" \
+            "out/CutKing-${TAG}-linux-x64.tar.gz" \
+            "out/CutKing-${TAG}-linux-x64.zip" \
+            --clobber
+
+  build-macos:
+    name: macOS Apple Silicon (CutKing.app + ZIP)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install FFmpeg via Homebrew
+        run: brew install ffmpeg
+
+      - name: Install Python dependencies + PyInstaller (no NVIDIA packages)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build CutKing.app with PyInstaller
+        run: python -m PyInstaller --clean --noconfirm packaging/cutking.spec
+
+      - name: Bundle FFmpeg + legal notices into CutKing.app & dist folder
+        run: |
+          FF_BIN="$(command -v ffmpeg)"
+          FP_BIN="$(command -v ffprobe)"
+          mkdir -p dist/CutKing/ffmpeg dist/CutKing.app/Contents/MacOS/ffmpeg
+          cp "$FF_BIN" dist/CutKing/ffmpeg/ffmpeg
+          cp "$FP_BIN" dist/CutKing/ffmpeg/ffprobe
+          cp "$FF_BIN" dist/CutKing.app/Contents/MacOS/ffmpeg/ffmpeg
+          cp "$FP_BIN" dist/CutKing.app/Contents/MacOS/ffmpeg/ffprobe
+          chmod +x dist/CutKing/ffmpeg/* dist/CutKing.app/Contents/MacOS/ffmpeg/* dist/CutKing/CutKing
+          cp LICENSE packaging/LICENSE.GPLv3 THIRD_PARTY_NOTICES.md packaging/FFMPEG_SOURCE_NOTICE.txt dist/CutKing/
+          cp LICENSE packaging/LICENSE.GPLv3 THIRD_PARTY_NOTICES.md packaging/FFMPEG_SOURCE_NOTICE.txt dist/CutKing.app/Contents/Resources/
+          cat <<'TXT' > dist/README-macOS.txt
+          CutKing for macOS (Apple Silicon)
+          =================================
+
+          First launch on an unsigned app:
+          1. Drag CutKing.app into your Applications folder (or run it right here).
+          2. Right-click (or Control-click) CutKing.app and choose "Open".
+          3. Click "Open" in the macOS prompt. (You only need to do this once.)
+
+          If Homebrew ffmpeg is installed, CutKing will use it automatically.
+          This bundle includes GPLv3 notices (see CutKing.app/Contents/Resources/).
+          TXT
+
+      - name: Verify ZERO NVIDIA binaries & GPLv3 compliance
+        run: |
+          python packaging/verify_bundle_clean.py dist/CutKing --check-gpl-bundle
+          python packaging/verify_bundle_clean.py dist/CutKing.app --check-gpl-bundle
+
+      - name: Smoke-test macOS executable
+        run: |
+          ./dist/CutKing/CutKing --headless --port 18765 > /tmp/ck.log 2>&1 &
+          CK_PID=$!
+          trap "kill $CK_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18765/api/health > /tmp/ck_health.json 2>/dev/null; then
+              break
+            fi
+            sleep 0.5
+          done
+          cat /tmp/ck_health.json
+          python - <<'PY'
+          import json
+          h = json.load(open("/tmp/ck_health.json"))
+          assert h["status"] == "ok", h
+          assert h["has_ffmpeg"] is True, h
+          assert h["profanity_stats"]["builtin_count"] >= 800, h
+          print("MACOS SMOKE TEST OK")
+          PY
+
+      - name: Package macOS ZIP archive
+        id: pkg
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          mkdir -p out
+          cp LICENSE packaging/LICENSE.GPLv3 THIRD_PARTY_NOTICES.md packaging/FFMPEG_SOURCE_NOTICE.txt dist/
+          (cd dist && zip -qry "../out/CutKing-${TAG}-macos-arm64.zip" CutKing.app README-macOS.txt LICENSE LICENSE.GPLv3 THIRD_PARTY_NOTICES.md FFMPEG_SOURCE_NOTICE.txt)
+          ls -lh out/
+
+      - name: Upload macOS archive to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.pkg.outputs.tag }}"
+          gh release upload "$TAG" \
+            "out/CutKing-${TAG}-macos-arm64.zip" \
+            --clobber

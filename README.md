@@ -1,0 +1,120 @@
+<div align="center">
+  <img src="docs/images/cutking-welcome.png" alt="CutKing — Edit video as calmly as reading text" width="880">
+
+  <h1>CutKing</h1>
+  <p><strong>Free, calm, offline video editing — edit talking-head videos simply by editing their transcript.</strong></p>
+
+  <p>
+    <a href="https://github.com/WARTORIOUS/CutKing/releases/latest"><strong>⬇ Download CutKing v2.8.0</strong></a> ·
+    <a href="https://www.dwbeck.com/blog/cutking.html">Website Guide</a> ·
+    <a href="THIRD_PARTY_NOTICES.md">Third-Party Notices</a> ·
+    <a href="https://www.paypal.me/dwbeck">Buy Me a Coffee</a>
+  </p>
+</div>
+
+---
+
+CutKing turns long talking-head videos, tutorials, podcasts, and voice recordings into crisp, watchable edits — **100% offline on your own computer**. There are no subscriptions, no accounts, no cloud uploads, and your original video file is **never altered**.
+
+<p align="center">
+  <img src="docs/images/cutking-editor.png" alt="CutKing transcript editor, What to Cut controls, and rainbow waveform timeline" width="880">
+</p>
+
+## Download (Windows, macOS & Linux)
+
+Grab the latest ready-to-use files from **[GitHub Releases](https://github.com/WARTORIOUS/CutKing/releases/latest)**:
+
+| Platform | Recommended File | Portable / Archive |
+| --- | --- | --- |
+| **Windows 10/11 (64-bit)** | `CutKing-Setup-v2.8.0-win64.exe` (installer with Start Menu folder) | `CutKing-v2.8.0-win64-portable.zip` (unzip & run) |
+| **macOS (Apple Silicon)** | `CutKing-v2.8.0-macos-arm64.zip` (contains `CutKing.app`) | Included in the same ZIP |
+| **Linux (64-bit)** | `CutKing-v2.8.0-linux-x64.tar.gz` | `CutKing-v2.8.0-linux-x64.zip` |
+
+> **First-launch notes (because these free builds are unsigned):**
+> - **Windows:** If Microsoft Defender SmartScreen shows a blue box, click **More info → Run anyway**.
+> - **macOS:** Right-click (or Control-click) **`CutKing.app`**, choose **Open**, then click **Open** once.
+> - **Linux:** Extract the archive and run `./CutKing/CutKing` (or `./CutKing/launch_cutking.sh`).
+> - Check **`SHA256SUMS.txt`** on the release page if you want to verify any download.
+
+---
+
+## Why People Like CutKing
+
+- **Edit video like a document** — Click or drag across words to cut, restore, or play them. The transcript **never jumps** while you edit.
+- **Automatic pause, filler & profanity helpers** — Proposes cuts for long silences (red), hesitation fillers like *um/uh* (yellow), optional unnecessary words (blue), and an optional **hidden profanity filter** (pink) with your choice of **Cut** or **1,000 Hz TV censor Beep**.
+- **Premiere-style bottom-up waveform** — Zoom smoothly down to individual frames, see exact timecode and dB levels on hover, drag cut handles directly, use **Mark In `{` / Mark Out `}`**, and toggle **Volume Rainbow** colours.
+- **Kind to your eyes** — 10 calm colour themes (including *Warm Sepia*, *Classic Paper*, *Midnight Ink*, and *Classic '98*), single / 1.5 / double spacing, optional visual breaks every 6 lines, and optional alternating or rainbow line colours for dyslexia comfort.
+- **Smooth sound on headphones** — Adjustable audio cross-fades (default `20 ms`, plus a one-click `100 ms Headphone` preset) and Premiere-style **Audio Gain / Peak Normalisation** so cuts never pop or click.
+- **Private & offline** — Transcription runs locally using `faster-whisper`. Models download once into your local models folder and work offline forever after.
+- **Rainbow Honey Bees** — Waiting for a transcription or download? Click the fluttering bees to feed them rainbow honey.
+
+<p align="center">
+  <img src="docs/images/cutking-waveform.png" alt="Deep-zoomed Premiere-style rainbow waveform in CutKing" width="880">
+</p>
+
+---
+
+## Optional NVIDIA GPU Acceleration
+
+CutKing works cleanly on **CPU out of the box** on every computer:
+
+- **NVENC video export** uses your existing NVIDIA graphics driver automatically — no extra downloads needed.
+- **CUDA transcription (NVIDIA cards):** CutKing does **not** bundle proprietary NVIDIA libraries. If an NVIDIA GPU is detected without `cuBLAS`, open the **Whisper** menu at the top right and click **Download NVIDIA CUDA Pack (~528 MB)**. After you review and accept NVIDIA's official licence agreement, CutKing downloads the pinned, SHA-256-verified `nvidia-cublas-cu12==12.9.2.10` runtime directly from PyPI (testing confirmed `cuDNN` is not required). You can remove it anytime in one click.
+- On **macOS**, CutKing automatically uses Apple **VideoToolbox** (`h264_videotoolbox`) for fast MP4 exports when available.
+
+---
+
+## Quick Start (First 60 Seconds)
+
+1. Click **Open Video** and choose any talking-head video or audio file.
+2. Click **Transcribe Video** (downloads your chosen Whisper model once for offline use).
+3. Click **Find Proposed Cuts** to preview suggested trims — nothing is removed until you approve it.
+4. Click or drag words or waveform sections to fine-tune **Cut**, **Beep**, or **Restore**.
+5. Click **Export** to save a fresh MP4, WebM, WAV, MP3, M4A, or subtitle file (`SRT`, `VTT`, `TXT`, `MD`, `JSON`). Your original file stays completely untouched.
+
+---
+
+## Running from Source (Developers)
+
+Requirements: **Python 3.11+** and **FFmpeg** on `PATH`.
+
+### Windows (PowerShell)
+```powershell
+py -3.14 -m venv .venv
+.\.venv\Scripts\pip install -r requirements.txt
+.\.venv\Scripts\python.exe cutking.pyw
+```
+Or double-click **`Launch_CutKing.bat`**.
+
+### macOS & Linux
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+chmod +x launch_cutking.sh Launch_CutKing.command
+./launch_cutking.sh            # Linux (or macOS terminal)
+# On macOS, you can also double-click Launch_CutKing.command in Finder.
+```
+
+### Running Tests
+```powershell
+.\.venv\Scripts\python.exe -m pytest -v tests/
+```
+
+---
+
+## Credits & Links
+
+- Author: **David William Beck**
+- Website: [dwbeck.com](https://www.dwbeck.com)
+- PasteKing & SpeakKing: [dwbeck.com/blog/pasteking.html](https://www.dwbeck.com/blog/pasteking.html)
+- Jules Webpage: [dwbeck.com/memorial_website](https://www.dwbeck.com/memorial_website)
+- Buy Me a Coffee / Support: [paypal.me/dwbeck](https://www.paypal.me/dwbeck)
+
+---
+
+## Licence & Legal Transparency
+
+- **CutKing's own source code** is licensed under the **[MIT License](LICENSE)** (`Copyright (c) 2026 David William Beck`).
+- **Packaged binary releases (Windows / macOS / Linux)** are distributed as a whole under **GNU GPLv3** (`packaging/LICENSE.GPLv3`), because they bundle a GPL FFmpeg build (so clean PCs can export immediately) and PyAV (`av`) which includes GPL `libx264`/`libx265`. Complete corresponding source (`ffmpeg-8.1.tar.xz`) is hosted alongside the binaries on [GitHub Releases](https://github.com/WARTORIOUS/CutKing/releases).
+- **Zero proprietary NVIDIA DLLs** are bundled in any release (verified automatically by [`packaging/verify_bundle_clean.py`](packaging/verify_bundle_clean.py)).
+- Full dependency audit and third-party licence texts: **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)** and **[packaging/PACKAGING.md](packaging/PACKAGING.md)**.

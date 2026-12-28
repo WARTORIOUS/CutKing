@@ -1,0 +1,12 @@
+faster-whisper>=1.1.0
+fastapi>=0.115.0
+uvicorn>=0.32.0
+pywebview>=5.3
+python-multipart>=0.0.12
+numpy>=2.0.0
+scipy>=1.14.0
+pytest>=8.3.0
+httpx>=0.27.0
+# Optional NVIDIA GPU acceleration (cuBLAS only — cuDNN is not required):
+# CutKing downloads the pinned nvidia-cublas-cu12==12.9.2.10 pack on demand in-app
+# only after the user accepts NVIDIA's EULA. Do NOT bundle NVIDIA DLLs in builds.

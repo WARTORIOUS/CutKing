@@ -1,0 +1,47 @@
+CutKing Binary Release — Source Code & Licence Notice
+=====================================================
+
+1. CutKing's Own Source Code (MIT License)
+   The CutKing Python/HTML/CSS/JS source code is licensed under the MIT License
+   (see LICENSE). Source repository:
+     https://github.com/WARTORIOUS/CutKing
+
+2. Binary Bundle Licence (GNU GPLv3)
+   This packaged binary distribution as a whole is distributed under the terms
+   of the GNU General Public License, Version 3 (see LICENSE.GPLv3), because it
+   bundles:
+     - FFmpeg (GPLv3 static build) for clean-PC video/audio export, and
+     - PyAV (av), whose prebuilt wheels bundle FFmpeg libraries including
+       GPL-licensed libx264 and libx265.
+
+3. Complete Corresponding Source Code
+   - FFmpeg 8.1 (Windows build: 8.1-full_build-www.gyan.dev, commit 9047fa1b08):
+     Hosted alongside this release as ffmpeg-8.1.tar.xz at:
+       https://github.com/WARTORIOUS/CutKing/releases
+     Official upstream:
+       https://ffmpeg.org/releases/ffmpeg-8.1.tar.xz
+       https://github.com/FFmpeg/FFmpeg/commit/9047fa1b08
+   - Linux / macOS FFmpeg builds:
+     Built with GPLv3 codecs; corresponding source links are included on the
+     GitHub Release page and from upstream FFmpeg / BtbN / Homebrew projects:
+       https://ffmpeg.org/download.html
+       https://github.com/BtbN/FFmpeg-Builds
+   - PyAV (FFmpeg bindings with libx264 / libx265):
+       https://github.com/PyAV-Org/PyAV
+   - Third-party component register:
+     See THIRD_PARTY_NOTICES.md included next to the executable.
+
+4. No Proprietary NVIDIA Libraries Bundled
+   This bundle contains ZERO NVIDIA runtime binaries (no cuBLAS, cuDNN, NVRTC,
+   or cudart DLLs/SOs). NVIDIA users who want faster GPU transcription can
+   optionally download the pinned nvidia-cublas-cu12==12.9.2.10 package
+   directly from PyPI inside CutKing after accepting NVIDIA's EULA.
+
+   NVENC video export works automatically through your existing NVIDIA driver
+   without downloading or bundling any NVIDIA libraries.
+
+5. Author & Project Links
+   David William Beck
+   Website: https://www.dwbeck.com
+   Project: https://github.com/WARTORIOUS/CutKing
+   Support: https://www.paypal.me/dwbeck

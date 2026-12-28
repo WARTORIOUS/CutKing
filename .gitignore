@@ -1,0 +1,22 @@
+# Python / Virtual environment
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Local user data, optional CUDA pack, & downloaded Whisper models
+/data/
+/models/
+tests/_tmp/
+
+# Build & release artifacts (uploaded to GitHub Releases instead)
+build/
+dist/
+packaging/out/
+*.spec.bak
+
+# OS / Editor noise
+.DS_Store
+Thumbs.db
+*.log

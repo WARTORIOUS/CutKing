@@ -1,0 +1,1842 @@
+"""Local FastAPI server for CutKing."""
+
+from __future__ import annotations
+
+import atexit
+import json
+import mimetypes
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Iterator, Optional
+
+import numpy as np
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from cutking import cuda_runtime, editor, exporter, media, paths, profanity, profiles, transcribe
+from cutking.models import EditSettings, Project
+
+APP_NAME = "CutKing"
+APP_VERSION = "2.5.0"
+
+TRANSCRIPT_FORMATS = {"txt", "md", "srt", "vtt", "json"}
+MEDIA_FORMATS = {"mp4", "webm", "wav", "mp3", "m4a"}
+
+_EXTRA_MIME_TYPES = {
+    ".mp4": "video/mp4",
+    ".m4v": "video/mp4",
+    ".mov": "video/quicktime",
+    ".webm": "video/webm",
+    ".mkv": "video/x-matroska",
+    ".avi": "video/x-msvideo",
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".ogg": "audio/ogg",
+    ".flac": "audio/flac",
+}
+
+DEFAULT_UI_PREFS: dict[str, Any] = {
+    "theme": "classic-paper",
+    "font_size": 16,
+    "line_height": 1.65,
+    "show_timestamps": True,
+    "show_waveform": True,
+    "show_fillers": True,
+    "auto_scroll": True,
+    "line_colors": "off",
+    "col_width": "comfort",
+    "open_spacing": False,
+    "para_spacing": "normal",
+    "font_family": "sans",
+    "dim_cuts": True,
+    "collapse_cuts": False,
+    "follow_playhead": False,
+    "bees_enabled": True,
+    "wave_rainbow": False,
+    "snap_to_frames": True,
+    "break_every_6_lines": True,
+}
+
+_RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
+
+_PLACEHOLDER_HTML = """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>CutKing &mdash; Edit Video Like Text</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #10131a;
+      color: #e8ecf4;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    .card {
+      max-width: 480px;
+      padding: 32px;
+      border-radius: 14px;
+      background: #181d27;
+      border: 1px solid #2b3344;
+      text-align: center;
+    }
+    h1 { margin: 0 0 8px; font-size: 28px; }
+    p { margin: 8px 0; color: #b5bfd3; line-height: 1.5; }
+    a { color: #6ea8fe; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>CutKing v2.5.0</h1>
+    <p>The local API server is running and ready.</p>
+    <p>Frontend assets have not been placed in <code>cutking/static/</code> yet.</p>
+    <p><a href="/api/health">Check /api/health</a></p>
+  </div>
+</body>
+</html>
+"""
+
+
+@dataclass
+class JobRecord:
+    id: str
+    kind: str
+    status: str = "queued"
+    progress: float = 0.0
+    message: str = ""
+    result: Optional[dict[str, Any]] = None
+    error: Optional[str] = None
+    cancel_event: threading.Event = field(default_factory=threading.Event)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "status": self.status,
+            "progress": round(max(0.0, min(100.0, float(self.progress))), 2),
+            "message": self.message,
+            "result": self.result,
+            "error": self.error,
+        }
+
+
+class AppState:
+    def __init__(self, repo_root: Path, data_dir: Optional[Path] = None) -> None:
+        self.repo_root = repo_root
+        self.data_dir = data_dir if data_dir is not None else paths.user_data_dir()
+        self.ui_prefs_path = self.data_dir / "ui_prefs.json"
+        self.lock = threading.RLock()
+        self.project: Optional[Project] = None
+        self.project_path: Optional[str] = None
+        self.media_map: dict[str, str] = {}
+        self.waveform_cache: dict[str, dict[str, Any]] = {}
+        self.temp_wavs: dict[str, str] = {}
+        self.temp_dirs: list[str] = []
+        self.jobs: dict[str, JobRecord] = {}
+        self.export_lock = threading.Lock()
+        atexit.register(self.cleanup)
+
+    def cleanup(self) -> None:
+        with self.lock:
+            dirs = list(self.temp_dirs)
+            self.temp_dirs.clear()
+            self.temp_wavs.clear()
+        for d in dirs:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------
+# Request models
+# ---------------------------------------------------------------------------
+
+
+class PathRequest(BaseModel):
+    path: str
+
+
+class OptionalPathRequest(BaseModel):
+    path: Optional[str] = None
+
+
+class SaveDialogRequest(BaseModel):
+    default_name: Optional[str] = None
+    fmt: Optional[str] = None
+
+
+class ModelDownloadRequest(BaseModel):
+    model: str
+
+
+class TranscribeRequest(BaseModel):
+    model: str = "base.en"
+    language: Optional[str] = None
+    use_gpu: Optional[bool] = None
+
+
+class ExportRequest(BaseModel):
+    output_path: Optional[str] = None
+    fmt: str = "mp4"
+    resolution: str = "original"
+    fade_ms: Optional[float] = None
+    use_gpu: Optional[bool] = None
+    audio_norm_mode: Optional[str] = None
+    audio_norm_target_db: Optional[float] = None
+
+
+class SettingsUpdateRequest(BaseModel):
+    min_silence_sec: Optional[float] = None
+    keep_pause_sec: Optional[float] = None
+    word_padding_ms: Optional[float] = None
+    fade_ms: Optional[float] = None
+    silence_threshold_db: Optional[float] = None
+    detect_fillers: Optional[bool] = None
+    cut_silences: Optional[bool] = None
+    cut_fillers: Optional[bool] = None
+    cut_unnecessary: Optional[bool] = None
+    cut_profanity: Optional[bool] = None
+    profanity_mode: Optional[str] = None
+    beep_frequency_hz: Optional[int] = None
+    beep_volume_db: Optional[float] = None
+    filler_require_pause: Optional[bool] = None
+    filler_min_pause_sec: Optional[float] = None
+    filler_words: Optional[list[str]] = None
+    unnecessary_words: Optional[list[str]] = None
+    use_gpu: Optional[bool] = None
+    audio_norm_mode: Optional[str] = None
+    audio_norm_target_db: Optional[float] = None
+    active_profile: Optional[str] = None
+
+
+class UpdateCutRequest(BaseModel):
+    cut_id: str
+    start: float
+    end: float
+    snap_to_frames: bool = False
+
+
+class IntervalRequest(BaseModel):
+    start: float
+    end: float
+
+
+class ProposalStatusRequest(BaseModel):
+    cut_id: str
+    status: str
+
+
+class ProposalsApplyRequest(BaseModel):
+    cut_ids: Optional[list[str]] = None
+
+
+class WordIdsRequest(BaseModel):
+    word_ids: list[int]
+
+
+class CutRangeRequest(BaseModel):
+    start: float
+    end: float
+    label: str = "manual"
+    snap_to_frames: bool = False
+
+
+class RestoreRangeRequest(BaseModel):
+    cut_id: str
+
+
+class ProfanityAddRequest(BaseModel):
+    words: str
+
+
+class CudaDownloadRequest(BaseModel):
+    accepted_license: bool = False
+
+
+class CorrectWordRequest(BaseModel):
+    word_id: int
+    text: str
+
+
+class ProfileSaveRequest(BaseModel):
+    name: str
+    description: str = ""
+    settings: dict[str, Any]
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _guess_mime_type(path: str) -> str:
+    ext = Path(path).suffix.lower()
+    if ext in _EXTRA_MIME_TYPES:
+        return _EXTRA_MIME_TYPES[ext]
+    guessed, _ = mimetypes.guess_type(path)
+    return guessed or "application/octet-stream"
+
+
+def _has_ffmpeg() -> bool:
+    return media.has_ffmpeg() and media.has_ffprobe()
+
+
+def _safe_list_models() -> list[dict[str, Any]]:
+    try:
+        return transcribe.list_models()
+    except Exception:
+        return []
+
+
+def _safe_recommended_default_model() -> str:
+    try:
+        name = transcribe.recommended_default_model()
+        return str(name) if name else "base.en"
+    except Exception:
+        return "base.en"
+
+
+def _safe_gpu_status() -> dict[str, Any]:
+    try:
+        return transcribe.gpu_status()
+    except Exception:
+        return {"cuda_available": False, "cuda_devices": 0, "cuda_dlls_ready": False}
+
+
+def _safe_has_nvenc() -> bool:
+    try:
+        return bool(exporter.has_nvenc())
+    except Exception:
+        return False
+
+
+def _safe_hw_video_encoder() -> Optional[str]:
+    try:
+        return exporter.detect_hw_video_encoder()
+    except Exception:
+        return None
+
+
+def _apply_settings_update(settings: EditSettings, update: SettingsUpdateRequest) -> None:
+    patch = update.model_dump(exclude_none=True)
+    if patch:
+        settings.update(patch)
+
+
+def _resample_peaks(peaks: list[float], target_bins: int) -> list[float]:
+    if not peaks:
+        return [0.0] * target_bins
+    if len(peaks) == target_bins:
+        return peaks
+    arr = np.asarray(peaks, dtype=np.float32)
+    src_len = len(arr)
+    if target_bins < src_len:
+        edges = np.linspace(0, src_len, target_bins + 1, dtype=int)
+        out = [
+            float(np.max(arr[s:e])) if e > s else float(arr[min(s, src_len - 1)])
+            for s, e in zip(edges[:-1], edges[1:])
+        ]
+        return out
+    x_old = np.linspace(0.0, 1.0, src_len)
+    x_new = np.linspace(0.0, 1.0, target_bins)
+    return [float(v) for v in np.interp(x_new, x_old, arr)]
+
+
+def _compute_rms_stats(rms_db: Optional[np.ndarray], hop_ms: float) -> Optional[dict[str, float]]:
+    if rms_db is None or len(rms_db) == 0:
+        return None
+    finite = rms_db[np.isfinite(rms_db)]
+    if len(finite) == 0:
+        return None
+    return {
+        "mean_db": round(float(np.mean(finite)), 2),
+        "min_db": round(float(np.min(finite)), 2),
+        "max_db": round(float(np.max(finite)), 2),
+        "noise_floor_db": round(float(np.percentile(finite, 15)), 2),
+        "hop_ms": float(hop_ms),
+    }
+
+
+def _extract_and_cache_audio(state: AppState, project: Project, num_bins: int = 1200) -> dict[str, Any]:
+    """Compute waveform peaks & RMS envelope for a project, caching temp WAV for transcription."""
+    duration = float(project.media.duration or 0.0)
+    entry: dict[str, Any] = {
+        "peaks": [0.0] * num_bins,
+        "duration": duration,
+        "rms_db": None,
+        "rms_hop_ms": 10.0,
+        "rms_stats": None,
+        "peak_db": None,
+        "global_peak": None,
+        "wav_path": None,
+    }
+    if not project.media.has_audio:
+        return entry
+
+    temp_dir = tempfile.mkdtemp(prefix="cutking_audio_")
+    wav_path = str(Path(temp_dir) / "audio_16k.wav")
+    try:
+        media.extract_audio_wav(project.source_path, wav_path, sample_rate=16000)
+        peaks_raw = media.compute_waveform_peaks(wav_path, num_bins=num_bins)
+        peaks = _normalize_peaks_output(peaks_raw, num_bins)
+        rms_db, rms_ts = media.compute_rms_envelope(wav_path, hop_ms=10.0)
+        try:
+            peak_db: Optional[float] = round(float(media.compute_peak_db(wav_path)), 2)
+        except Exception:
+            peak_db = None
+        try:
+            global_peak: Optional[float] = float(media.compute_global_peak(wav_path))
+        except Exception:
+            global_peak = None
+        project.media.peak_db = peak_db
+        entry["peaks"] = peaks
+        entry["rms_db"] = rms_db
+        entry["rms_ts"] = rms_ts
+        entry["rms_stats"] = _compute_rms_stats(rms_db, 10.0)
+        entry["peak_db"] = peak_db
+        entry["global_peak"] = global_peak
+        entry["wav_path"] = wav_path
+        with state.lock:
+            state.temp_dirs.append(temp_dir)
+            state.temp_wavs[project.project_id] = wav_path
+    except Exception:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        try:
+            peaks_raw = media.compute_waveform_peaks(project.source_path, num_bins=num_bins)
+            entry["peaks"] = _normalize_peaks_output(peaks_raw, num_bins)
+        except Exception:
+            pass
+    return entry
+
+
+def _normalize_peaks_output(peaks_raw: Any, num_bins: int) -> list[float]:
+    if isinstance(peaks_raw, dict):
+        data = peaks_raw.get("peaks", [])
+    elif isinstance(peaks_raw, tuple):
+        data = peaks_raw[0]
+    else:
+        data = peaks_raw
+    arr = np.asarray(data, dtype=np.float32)
+    if arr.size == 0:
+        return [0.0] * num_bins
+    arr = np.clip(np.abs(arr), 0.0, None)
+    max_val = float(np.max(arr))
+    if max_val > 1.0:
+        arr = arr / max_val
+    return [round(float(v), 5) for v in arr.tolist()]
+
+
+def _waveform_summary(entry: dict[str, Any]) -> dict[str, Any]:
+    peaks = entry.get("peaks") or []
+    return {
+        "bins": len(peaks),
+        "duration": float(entry.get("duration") or 0.0),
+        "has_rms": entry.get("rms_db") is not None,
+        "peak_max": round(float(max(peaks)) if peaks else 0.0, 5),
+        "peak_db": entry.get("peak_db"),
+        "rms_stats": entry.get("rms_stats"),
+    }
+
+
+def _suggested_output(project: Project, fmt: str = "mp4") -> str:
+    try:
+        return str(exporter.default_output_path(project.source_path, fmt))
+    except Exception:
+        src = Path(project.source_path)
+        return str(src.with_name(f"{src.stem}.cutking.{fmt}"))
+
+
+def _suggested_project_path(project: Project) -> Path:
+    src = Path(project.source_path)
+    return src.with_name(f"{src.stem}.cutking.json")
+
+
+def _serialize_project_payload(
+    state: AppState,
+    project: Project,
+    include_waveform: bool = False,
+) -> dict[str, Any]:
+    data = project.to_dict()
+    data["kept_segments"] = project.kept_segments()
+    data["total_edited_duration"] = project.total_edited_duration()
+    data["cut_summary"] = project.cut_summary()
+    data["can_undo"] = len(project.undo_stack) > 0
+    data["can_redo"] = len(project.redo_stack) > 0
+    data["suggested_output"] = _suggested_output(project, "mp4")
+    data["project_path"] = state.project_path
+    data["peak_db"] = getattr(project.media, "peak_db", None)
+    data["profanity_stats"] = profanity.get_profanity_stats()
+    if include_waveform:
+        entry = state.waveform_cache.get(project.project_id)
+        data["waveform"] = _waveform_summary(entry) if entry else None
+    return data
+
+
+def _require_project(state: AppState) -> Project:
+    if state.project is None:
+        raise HTTPException(status_code=404, detail="No active project.")
+    return state.project
+
+
+_NATIVE_WINDOW: Any = None
+
+
+def register_native_window(window: Any) -> None:
+    """Register the live pywebview window so non-Windows file dialogs run safely."""
+    global _NATIVE_WINDOW
+    _NATIVE_WINDOW = window
+
+
+def _applescript_escape(text: str) -> str:
+    return str(text).replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _run_webview_dialog(window: Any, action: str, **kwargs: Any) -> Optional[str]:
+    """Open a native file dialog via pywebview (safe on macOS WKWebView & Linux GTK)."""
+    try:
+        import webview  # type: ignore[import-untyped]
+    except Exception:
+        return None
+
+    file_dialog_enum = getattr(webview, "FileDialog", None)
+    open_type = getattr(file_dialog_enum, "OPEN", None) if file_dialog_enum is not None else None
+    if open_type is None:
+        open_type = getattr(webview, "OPEN_DIALOG", 10)
+    save_type = getattr(file_dialog_enum, "SAVE", None) if file_dialog_enum is not None else None
+    if save_type is None:
+        save_type = getattr(webview, "SAVE_DIALOG", 30)
+
+    try:
+        if action == "open_video":
+            res = window.create_file_dialog(
+                open_type,
+                allow_multiple=False,
+                file_types=(
+                    "Media files (*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v;*.wav;*.mp3;*.m4a;*.flac;*.ogg)",
+                    "All files (*.*)",
+                ),
+            )
+        elif action == "open_project":
+            res = window.create_file_dialog(
+                open_type,
+                allow_multiple=False,
+                file_types=(
+                    "CutKing project (*.cutking.json;*.json)",
+                    "All files (*.*)",
+                ),
+            )
+        elif action == "save_project":
+            default_name = kwargs.get("default_name") or "project.cutking.json"
+            res = window.create_file_dialog(
+                save_type,
+                save_filename=default_name,
+                file_types=(
+                    "CutKing project (*.cutking.json)",
+                    "JSON files (*.json)",
+                ),
+            )
+        elif action == "save_export":
+            fmt = str(kwargs.get("fmt") or "mp4").lower().lstrip(".")
+            default_name = kwargs.get("default_name") or f"export.cutking.{fmt}"
+            res = window.create_file_dialog(
+                save_type,
+                save_filename=default_name,
+                file_types=(
+                    f"{fmt.upper()} files (*.{fmt})",
+                    "All files (*.*)",
+                ),
+            )
+        else:
+            raise ValueError(f"Unknown dialog action: {action}")
+    except Exception:
+        return None
+
+    if not res:
+        return ""
+    if isinstance(res, (list, tuple)):
+        return str(res[0]) if res[0] else ""
+    return str(res)
+
+
+def _run_macos_osascript_dialog(action: str, **kwargs: Any) -> str:
+    """Open a native macOS Finder file dialog via osascript (main-thread safe)."""
+    if action == "open_video":
+        script = 'POSIX path of (choose file with prompt "Open Video or Audio File")'
+    elif action == "open_project":
+        script = 'POSIX path of (choose file with prompt "Open CutKing Project")'
+    elif action == "save_project":
+        default_name = _applescript_escape(kwargs.get("default_name") or "project.cutking.json")
+        script = (
+            'POSIX path of (choose file name with prompt "Save CutKing Project" '
+            f'default name "{default_name}")'
+        )
+    elif action == "save_export":
+        fmt = str(kwargs.get("fmt") or "mp4").lower().lstrip(".")
+        default_name = _applescript_escape(kwargs.get("default_name") or f"export.cutking.{fmt}")
+        script = (
+            'POSIX path of (choose file name with prompt "Export Edited File" '
+            f'default name "{default_name}")'
+        )
+    else:
+        raise ValueError(f"Unknown dialog action: {action}")
+
+    proc = subprocess.run(
+        ["osascript", "-e", script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if proc.returncode != 0:
+        return ""
+    return (proc.stdout or "").strip()
+
+
+def _run_linux_cli_dialog(action: str, **kwargs: Any) -> Optional[str]:
+    """Open a native Linux file dialog using zenity or kdialog if installed."""
+    zenity = shutil.which("zenity")
+    kdialog = shutil.which("kdialog")
+    if not zenity and not kdialog:
+        return None
+
+    if action == "open_video":
+        if zenity:
+            cmd = [
+                zenity,
+                "--file-selection",
+                "--title=Open Video or Audio File",
+                "--file-filter=Media files | *.mp4 *.mov *.mkv *.webm *.avi *.m4v *.wav *.mp3 *.m4a *.flac *.ogg",
+                "--file-filter=All files | *",
+            ]
+        else:
+            cmd = [
+                str(kdialog),
+                "--getopenfilename",
+                ".",
+                "Media files (*.mp4 *.mov *.mkv *.webm *.avi *.m4v *.wav *.mp3 *.m4a *.flac *.ogg)",
+            ]
+    elif action == "open_project":
+        if zenity:
+            cmd = [
+                zenity,
+                "--file-selection",
+                "--title=Open CutKing Project",
+                "--file-filter=CutKing project | *.cutking.json *.json",
+                "--file-filter=All files | *",
+            ]
+        else:
+            cmd = [
+                str(kdialog),
+                "--getopenfilename",
+                ".",
+                "CutKing project (*.cutking.json *.json)",
+            ]
+    elif action == "save_project":
+        default_name = kwargs.get("default_name") or "project.cutking.json"
+        if zenity:
+            cmd = [
+                zenity,
+                "--file-selection",
+                "--save",
+                "--confirm-overwrite",
+                "--title=Save CutKing Project",
+                f"--filename={default_name}",
+            ]
+        else:
+            cmd = [
+                str(kdialog),
+                "--getsavefilename",
+                default_name,
+                "CutKing project (*.cutking.json *.json)",
+            ]
+    elif action == "save_export":
+        fmt = str(kwargs.get("fmt") or "mp4").lower().lstrip(".")
+        default_name = kwargs.get("default_name") or f"export.cutking.{fmt}"
+        if zenity:
+            cmd = [
+                zenity,
+                "--file-selection",
+                "--save",
+                "--confirm-overwrite",
+                "--title=Export Edited File",
+                f"--filename={default_name}",
+                f"--file-filter={fmt.upper()} files | *.{fmt}",
+                "--file-filter=All files | *",
+            ]
+        else:
+            cmd = [
+                str(kdialog),
+                "--getsavefilename",
+                default_name,
+                f"{fmt.upper()} files (*.{fmt})",
+            ]
+    else:
+        raise ValueError(f"Unknown dialog action: {action}")
+
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if proc.returncode != 0:
+        return ""
+    return (proc.stdout or "").strip()
+
+
+def _run_native_dialog(action: str, **kwargs: Any) -> str:
+    """Dispatch to the safest native file dialog for Windows, macOS, and Linux."""
+    if os.name == "nt":
+        return _run_tk_dialog(action, **kwargs)
+    if _NATIVE_WINDOW is not None and hasattr(_NATIVE_WINDOW, "create_file_dialog"):
+        res = _run_webview_dialog(_NATIVE_WINDOW, action, **kwargs)
+        if res is not None:
+            return res
+    if sys.platform == "darwin":
+        return _run_macos_osascript_dialog(action, **kwargs)
+    linux_res = _run_linux_cli_dialog(action, **kwargs)
+    if linux_res is not None:
+        return linux_res
+    return _run_tk_dialog(action, **kwargs)
+
+
+def _run_tk_dialog(action: str, **kwargs: Any) -> str:
+    """Run a native Windows tkinter file dialog safely on a dedicated worker thread."""
+    result: dict[str, Any] = {"path": "", "error": None}
+
+    def _worker() -> None:
+        root = None
+        try:
+            import tkinter as tk
+            from tkinter import filedialog
+
+            root = tk.Tk()
+            root.withdraw()
+            try:
+                root.attributes("-topmost", True)
+            except Exception:
+                pass
+            root.update()
+
+            if action == "open_video":
+                path = filedialog.askopenfilename(
+                    parent=root,
+                    title="Open Video or Audio File",
+                    filetypes=[
+                        (
+                            "Media files",
+                            "*.mp4 *.mov *.mkv *.webm *.avi *.m4v *.wav *.mp3 *.m4a *.flac *.ogg",
+                        ),
+                        ("All files", "*.*"),
+                    ],
+                )
+            elif action == "open_project":
+                path = filedialog.askopenfilename(
+                    parent=root,
+                    title="Open CutKing Project",
+                    filetypes=[
+                        ("CutKing project", "*.cutking.json *.json"),
+                        ("All files", "*.*"),
+                    ],
+                )
+            elif action == "save_project":
+                default_name = kwargs.get("default_name") or "project.cutking.json"
+                path = filedialog.asksaveasfilename(
+                    parent=root,
+                    title="Save CutKing Project",
+                    initialfile=default_name,
+                    defaultextension=".cutking.json",
+                    filetypes=[
+                        ("CutKing project", "*.cutking.json"),
+                        ("JSON files", "*.json"),
+                    ],
+                )
+            elif action == "save_export":
+                fmt = str(kwargs.get("fmt") or "mp4").lower().lstrip(".")
+                default_name = kwargs.get("default_name") or f"export.cutking.{fmt}"
+                path = filedialog.asksaveasfilename(
+                    parent=root,
+                    title="Export Edited File",
+                    initialfile=default_name,
+                    defaultextension=f".{fmt}",
+                    filetypes=[
+                        (f"{fmt.upper()} files", f"*.{fmt}"),
+                        ("All files", "*.*"),
+                    ],
+                )
+            else:
+                raise ValueError(f"Unknown dialog action: {action}")
+            result["path"] = str(path) if path else ""
+        except Exception as exc:
+            result["error"] = str(exc)
+        finally:
+            if root is not None:
+                try:
+                    root.destroy()
+                except Exception:
+                    pass
+
+    thread = threading.Thread(target=_worker, name=f"cutking-dialog-{action}", daemon=True)
+    thread.start()
+    thread.join()
+    if result["error"] is not None:
+        raise RuntimeError(result["error"])
+    return result["path"]
+
+
+def _open_project_from_media(state: AppState, raw_path: str) -> dict[str, Any]:
+    path = Path(raw_path).expanduser()
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f"Media file not found: {raw_path}")
+    resolved = str(path.resolve())
+    try:
+        info = media.probe_media(resolved)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to probe media: {exc}") from exc
+
+    project = Project(
+        project_id=uuid.uuid4().hex[:12],
+        name=path.stem,
+        source_path=resolved,
+        media=info,
+        settings=EditSettings(),
+        model_name=_safe_recommended_default_model(),
+    )
+    wf_entry = _extract_and_cache_audio(state, project, num_bins=1200)
+    with state.lock:
+        state.project = project
+        state.project_path = None
+        state.media_map[project.project_id] = resolved
+        state.waveform_cache[project.project_id] = wf_entry
+        return _serialize_project_payload(state, project, include_waveform=True)
+
+
+def _load_ui_prefs(path: Path) -> dict[str, Any]:
+    prefs = dict(DEFAULT_UI_PREFS)
+    if path.is_file():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                prefs.update(loaded)
+        except Exception:
+            pass
+    return prefs
+
+
+def _save_ui_prefs(path: Path, data: dict[str, Any]) -> dict[str, Any]:
+    merged = _load_ui_prefs(path)
+    merged.update(data)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(merged, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+    return merged
+
+
+def _ensure_source_not_overwritten(source_path: str, target_path: Path) -> None:
+    try:
+        if target_path.resolve() == Path(source_path).resolve():
+            raise HTTPException(
+                status_code=400,
+                detail="Refusing to overwrite the original source media file.",
+            )
+    except HTTPException:
+        raise
+    except Exception:
+        pass
+
+
+def _parse_range_header(range_header: str, file_size: int) -> tuple[int, int]:
+    """Parse an HTTP Range header (`bytes=start-end`) into inclusive (start, end)."""
+    match = _RANGE_RE.match(range_header.strip())
+    if not match:
+        raise ValueError("Malformed Range header")
+    start_s, end_s = match.groups()
+    if start_s == "" and end_s == "":
+        raise ValueError("Empty Range bounds")
+    if file_size <= 0:
+        raise ValueError("Empty file")
+    if start_s == "":
+        suffix = int(end_s)
+        if suffix <= 0:
+            raise ValueError("Invalid suffix length")
+        start = max(0, file_size - suffix)
+        end = file_size - 1
+    else:
+        start = int(start_s)
+        end = int(end_s) if end_s != "" else file_size - 1
+        end = min(end, file_size - 1)
+    if start < 0 or start >= file_size or end < start:
+        raise ValueError("Range out of bounds")
+    return start, end
+
+
+def _iter_file_range(path: str, start: int, end: int, chunk_size: int = 262144) -> Iterator[bytes]:
+    remaining = (end - start) + 1
+    with open(path, "rb") as fh:
+        fh.seek(start)
+        while remaining > 0:
+            data = fh.read(min(chunk_size, remaining))
+            if not data:
+                break
+            remaining -= len(data)
+            yield data
+
+
+def _update_job_progress(job: JobRecord, progress: float, message: str = "") -> None:
+    job.progress = max(0.0, min(100.0, float(progress)))
+    if message:
+        job.message = message
+
+
+def _call_progress_adapter(job: JobRecord, pct: float, msg: str = "") -> None:
+    _update_job_progress(job, pct, msg)
+
+
+# ---------------------------------------------------------------------------
+# App factory
+# ---------------------------------------------------------------------------
+
+
+def create_app(
+    initial_open: Optional[str] = None,
+    repo_root: Optional[Path] = None,
+) -> FastAPI:
+    paths.prepend_bundled_ffmpeg_to_path()
+    root = (repo_root or paths.bundle_root()).resolve()
+    data_dir = (repo_root.resolve() / "data") if repo_root is not None else paths.user_data_dir()
+    state = AppState(repo_root=root, data_dir=data_dir)
+
+    app = FastAPI(title=APP_NAME, version=APP_VERSION)
+    app.state.cutking = state
+
+    if initial_open:
+        try:
+            _open_project_from_media(state, initial_open)
+        except Exception:
+            pass
+
+    # --- Health ---
+
+    @app.get("/api/health")
+    def api_health() -> dict[str, Any]:
+        with state.lock:
+            active = state.project is not None
+        return {
+            "status": "ok",
+            "app": APP_NAME,
+            "version": APP_VERSION,
+            "has_ffmpeg": _has_ffmpeg(),
+            "gpu": _safe_gpu_status(),
+            "has_nvenc": _safe_has_nvenc(),
+            "hw_video_encoder": _safe_hw_video_encoder(),
+            "models": _safe_list_models(),
+            "default_model": _safe_recommended_default_model(),
+            "profanity_stats": profanity.get_profanity_stats(),
+            "active_project": active,
+        }
+
+    # --- Native file dialogs ---
+
+    @app.post("/api/dialog/open-video")
+    def api_dialog_open_video() -> Response:
+        try:
+            path = _run_native_dialog("open_video")
+            return JSONResponse({"path": path})
+        except Exception as exc:
+            return JSONResponse({"path": "", "error": str(exc)}, status_code=503)
+
+    @app.post("/api/dialog/open-project")
+    def api_dialog_open_project() -> Response:
+        try:
+            path = _run_native_dialog("open_project")
+            return JSONResponse({"path": path})
+        except Exception as exc:
+            return JSONResponse({"path": "", "error": str(exc)}, status_code=503)
+
+    @app.post("/api/dialog/save-project")
+    def api_dialog_save_project(body: Optional[SaveDialogRequest] = None) -> Response:
+        default_name = None
+        if body and body.default_name:
+            default_name = body.default_name
+        else:
+            with state.lock:
+                if state.project is not None:
+                    default_name = _suggested_project_path(state.project).name
+        try:
+            path = _run_native_dialog("save_project", default_name=default_name)
+            return JSONResponse({"path": path})
+        except Exception as exc:
+            return JSONResponse({"path": "", "error": str(exc)}, status_code=503)
+
+    @app.post("/api/dialog/save-export")
+    def api_dialog_save_export(body: Optional[SaveDialogRequest] = None) -> Response:
+        fmt = ((body.fmt if body else None) or "mp4").lower().lstrip(".")
+        default_name = body.default_name if (body and body.default_name) else None
+        if not default_name:
+            with state.lock:
+                if state.project is not None:
+                    default_name = Path(_suggested_output(state.project, fmt)).name
+        try:
+            path = _run_native_dialog("save_export", fmt=fmt, default_name=default_name)
+            return JSONResponse({"path": path})
+        except Exception as exc:
+            return JSONResponse({"path": "", "error": str(exc)}, status_code=503)
+
+    # --- Project lifecycle ---
+
+    @app.post("/api/project/open")
+    def api_project_open(body: PathRequest) -> dict[str, Any]:
+        return _open_project_from_media(state, body.path)
+
+    @app.get("/api/project")
+    def api_project_get() -> dict[str, Any]:
+        with state.lock:
+            project = _require_project(state)
+            return _serialize_project_payload(state, project, include_waveform=False)
+
+    @app.post("/api/project/save")
+    def api_project_save(body: Optional[OptionalPathRequest] = None) -> dict[str, Any]:
+        with state.lock:
+            project = _require_project(state)
+            raw_path = body.path if (body and body.path) else None
+            target = Path(raw_path).expanduser() if raw_path else _suggested_project_path(project)
+            _ensure_source_not_overwritten(project.source_path, target)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            payload = json.dumps(project.to_dict(), indent=2)
+            tmp = target.with_suffix(target.suffix + ".tmp")
+            tmp.write_text(payload, encoding="utf-8")
+            os.replace(tmp, target)
+            resolved = str(target.resolve())
+            state.project_path = resolved
+            return {"saved": True, "path": resolved}
+
+    @app.post("/api/project/load")
+    def api_project_load(body: PathRequest) -> dict[str, Any]:
+        proj_path = Path(body.path).expanduser()
+        if not proj_path.is_file():
+            raise HTTPException(status_code=404, detail=f"Project file not found: {body.path}")
+        try:
+            raw = json.loads(proj_path.read_text(encoding="utf-8"))
+            project = Project.from_dict(raw)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid project file: {exc}") from exc
+
+        src = Path(project.source_path)
+        if not src.is_file():
+            raise HTTPException(
+                status_code=404,
+                detail=f"Source media file referenced by project is missing: {project.source_path}",
+            )
+        project.source_path = str(src.resolve())
+        wf_entry = _extract_and_cache_audio(state, project, num_bins=1200)
+        with state.lock:
+            state.project = project
+            state.project_path = str(proj_path.resolve())
+            state.media_map[project.project_id] = project.source_path
+            state.waveform_cache[project.project_id] = wf_entry
+            return _serialize_project_payload(state, project, include_waveform=True)
+
+    # --- Media streaming (HTTP 206 byte ranges) ---
+
+    @app.api_route("/api/media/{project_id}", methods=["GET", "HEAD"])
+    def api_media_stream(project_id: str, request: Request) -> Response:
+        with state.lock:
+            src_path = state.media_map.get(project_id)
+        if not src_path or not os.path.isfile(src_path):
+            raise HTTPException(status_code=404, detail="Media not found for project.")
+
+        file_size = os.path.getsize(src_path)
+        content_type = _guess_mime_type(src_path)
+        range_header = request.headers.get("range") or request.headers.get("Range")
+
+        if range_header:
+            try:
+                start, end = _parse_range_header(range_header, file_size)
+            except ValueError:
+                return Response(
+                    status_code=416,
+                    headers={
+                        "Content-Range": f"bytes */{file_size}",
+                        "Accept-Ranges": "bytes",
+                    },
+                )
+            content_length = (end - start) + 1
+            headers = {
+                "Content-Range": f"bytes {start}-{end}/{file_size}",
+                "Accept-Ranges": "bytes",
+                "Content-Length": str(content_length),
+            }
+            if request.method == "HEAD":
+                return Response(
+                    status_code=206,
+                    media_type=content_type,
+                    headers=headers,
+                )
+            return StreamingResponse(
+                _iter_file_range(src_path, start, end),
+                status_code=206,
+                media_type=content_type,
+                headers=headers,
+            )
+
+        headers = {
+            "Accept-Ranges": "bytes",
+            "Content-Length": str(file_size),
+        }
+        if request.method == "HEAD":
+            return Response(
+                status_code=200,
+                media_type=content_type,
+                headers=headers,
+            )
+        return StreamingResponse(
+            _iter_file_range(src_path, 0, max(0, file_size - 1)) if file_size > 0 else iter(()),
+            status_code=200,
+            media_type=content_type,
+            headers=headers,
+        )
+
+    # --- Waveform ---
+
+    @app.get("/api/waveform/{project_id}")
+    def api_waveform(
+        project_id: str,
+        bins: int = Query(default=1200, ge=100, le=4000),
+        start: Optional[float] = Query(default=None, ge=0.0),
+        end: Optional[float] = Query(default=None, ge=0.0),
+    ) -> dict[str, Any]:
+        with state.lock:
+            entry = state.waveform_cache.get(project_id)
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Waveform not found for project.")
+        duration = float(entry.get("duration") or 0.0)
+        wav_path = entry.get("wav_path")
+        if (
+            start is not None
+            and end is not None
+            and end > start
+            and wav_path
+            and os.path.isfile(wav_path)
+        ):
+            s = max(0.0, float(start))
+            e = min(float(end), duration) if duration > 0.0 else float(end)
+            if e > s:
+                sliced_raw = media.compute_waveform_slice(
+                    wav_path,
+                    s,
+                    e,
+                    num_bins=bins,
+                    global_peak=entry.get("global_peak"),
+                )
+                peaks = _normalize_peaks_output(sliced_raw, bins)
+                return {
+                    "project_id": project_id,
+                    "duration": duration,
+                    "start": s,
+                    "end": e,
+                    "bins": len(peaks),
+                    "peaks": peaks,
+                    "rms_stats": entry.get("rms_stats"),
+                    "peak_db": entry.get("peak_db"),
+                }
+        peaks = _resample_peaks(entry.get("peaks") or [], bins)
+        return {
+            "project_id": project_id,
+            "duration": duration,
+            "start": 0.0,
+            "end": duration,
+            "bins": len(peaks),
+            "peaks": peaks,
+            "rms_stats": entry.get("rms_stats"),
+            "peak_db": entry.get("peak_db"),
+        }
+
+    # --- Model pre-download ---
+
+    @app.post("/api/models/download")
+    def api_models_download(body: ModelDownloadRequest) -> dict[str, Any]:
+        model_name = body.model.strip()
+        if not model_name:
+            raise HTTPException(status_code=400, detail="Model name is required.")
+        catalog = _safe_list_models()
+        valid_names = {str(m.get("name", "")) for m in catalog if m.get("name")}
+        if valid_names and model_name not in valid_names:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unknown Whisper model '{model_name}'.",
+            )
+
+        with state.lock:
+            job = JobRecord(
+                id=uuid.uuid4().hex[:12],
+                kind="download_model",
+                status="queued",
+                progress=0.0,
+                message=f"Queued download for {model_name}",
+            )
+            state.jobs[job.id] = job
+
+        def _worker() -> None:
+            job.status = "running"
+            _update_job_progress(job, 2.0, f"Downloading Whisper model ({model_name})...")
+            try:
+                cached_path = transcribe.download_model(
+                    model_name,
+                    progress_cb=lambda pct, msg="": _call_progress_adapter(
+                        job,
+                        float(pct),
+                        msg or f"Downloading {model_name}...",
+                    ),
+                    cancel_event=job.cancel_event,
+                )
+                if job.cancel_event.is_set():
+                    job.status = "cancelled"
+                    job.message = "Download cancelled"
+                    return
+                job.result = {
+                    "model": model_name,
+                    "path": str(cached_path) if cached_path else "",
+                    "models": _safe_list_models(),
+                    "default_model": _safe_recommended_default_model(),
+                }
+                job.progress = 100.0
+                job.message = f"Model {model_name} ready"
+                job.status = "done"
+            except Exception as exc:
+                if job.cancel_event.is_set():
+                    job.message = "Download cancelled"
+                    job.status = "cancelled"
+                else:
+                    job.error = str(exc)
+                    job.message = f"Model download failed: {exc}"
+                    job.status = "error"
+
+        threading.Thread(
+            target=_worker,
+            name=f"cutking-model-dl-{job.id}",
+            daemon=True,
+        ).start()
+        return {"job_id": job.id}
+
+    # --- Optional on-demand NVIDIA CUDA runtime pack ---
+
+    @app.get("/api/gpu/status")
+    def api_gpu_status() -> dict[str, Any]:
+        return {
+            "gpu": _safe_gpu_status(),
+            "has_nvenc": _safe_has_nvenc(),
+            "hw_video_encoder": _safe_hw_video_encoder(),
+        }
+
+    @app.post("/api/gpu/download-cuda")
+    def api_gpu_download_cuda(body: Optional[CudaDownloadRequest] = None) -> dict[str, Any]:
+        status = _safe_gpu_status()
+        if status.get("cuda_dlls_ready"):
+            return {"already_ready": True, "gpu": status}
+
+        accepted = bool(body is not None and body.accepted_license)
+        if not accepted:
+            raise HTTPException(
+                status_code=400,
+                detail="You must accept the NVIDIA CUDA Toolkit End User License Agreement before downloading.",
+            )
+
+        job = JobRecord(
+            id=uuid.uuid4().hex[:12],
+            kind="cuda_download",
+            status="queued",
+            progress=0.0,
+            message="Preparing pinned NVIDIA CUDA runtime download...",
+        )
+        with state.lock:
+            state.jobs[job.id] = job
+
+        def _worker() -> None:
+            job.status = "running"
+
+            def _cb(pct: float, msg: str) -> None:
+                job.progress = max(0.0, min(100.0, float(pct)))
+                job.message = str(msg)
+
+            try:
+                dl_res = cuda_runtime.download_cuda_runtime(
+                    accepted_license=True,
+                    progress_cb=_cb,
+                    cancel_event=job.cancel_event,
+                )
+                if job.cancel_event.is_set():
+                    job.message = "CUDA download cancelled"
+                    job.status = "cancelled"
+                    return
+                updated_gpu = transcribe.reset_cuda_status()
+                job.result = {
+                    "gpu": updated_gpu,
+                    "extracted_files": dl_res.get("extracted_files", 0),
+                    "packages": dl_res.get("packages", []),
+                }
+                job.progress = 100.0
+                job.message = "NVIDIA GPU acceleration pack installed and ready!"
+                job.status = "done"
+            except Exception as exc:
+                if job.cancel_event.is_set() or "cancelled" in str(exc).lower():
+                    job.message = "CUDA download cancelled"
+                    job.status = "cancelled"
+                else:
+                    job.error = str(exc)
+                    job.message = f"CUDA download failed: {exc}"
+                    job.status = "error"
+
+        threading.Thread(
+            target=_worker,
+            name=f"cutking-cuda-dl-{job.id}",
+            daemon=True,
+        ).start()
+        return {"job_id": job.id}
+
+    @app.post("/api/gpu/remove-cuda")
+    def api_gpu_remove_cuda() -> dict[str, Any]:
+        removed = cuda_runtime.remove_local_cuda_runtime()
+        updated_gpu = transcribe.reset_cuda_status()
+        return {"removed": removed, "gpu": updated_gpu}
+
+    # --- Background transcription ---
+
+    @app.post("/api/transcribe")
+    def api_transcribe(body: Optional[TranscribeRequest] = None) -> dict[str, Any]:
+        req = body or TranscribeRequest()
+        with state.lock:
+            project = _require_project(state)
+            if not project.media.has_audio:
+                raise HTTPException(status_code=400, detail="Active media has no audio stream.")
+            project_id = project.project_id
+            src_path = project.source_path
+            cached_wav = state.temp_wavs.get(project_id)
+            use_gpu = (
+                bool(req.use_gpu)
+                if req.use_gpu is not None
+                else bool(getattr(project.settings, "use_gpu", True))
+            )
+
+            job = JobRecord(
+                id=uuid.uuid4().hex[:12],
+                kind="transcribe",
+                status="queued",
+                progress=0.0,
+                message="Queued for transcription",
+            )
+            state.jobs[job.id] = job
+
+        def _worker() -> None:
+            job.status = "running"
+            _update_job_progress(job, 2.0, "Preparing audio...")
+            local_tmp: Optional[str] = None
+            try:
+                wav_path = cached_wav
+                if not wav_path or not os.path.isfile(wav_path):
+                    local_tmp = tempfile.mkdtemp(prefix="cutking_tr_")
+                    wav_path = str(Path(local_tmp) / "audio_16k.wav")
+                    media.extract_audio_wav(src_path, wav_path, sample_rate=16000)
+
+                if job.cancel_event.is_set():
+                    job.status = "cancelled"
+                    job.message = "Cancelled"
+                    return
+
+                _update_job_progress(job, 8.0, f"Loading Whisper model ({req.model})...")
+                words, detected_lang, device_used = transcribe.transcribe_media(
+                    wav_path,
+                    model_name=req.model,
+                    language=req.language,
+                    use_gpu=use_gpu,
+                    progress_cb=lambda pct, msg="": _call_progress_adapter(
+                        job,
+                        8.0 + float(pct) * 0.90,
+                        msg or "Transcribing...",
+                    ),
+                    cancel_event=job.cancel_event,
+                )
+
+                if job.cancel_event.is_set():
+                    job.status = "cancelled"
+                    job.message = "Cancelled"
+                    return
+
+                with state.lock:
+                    if state.project is not None and state.project.project_id == project_id:
+                        state.project.words = words
+                        state.project.model_name = req.model
+                        state.project.language = detected_lang
+                        state.project.device_used = device_used
+
+                job.result = {
+                    "word_count": len(words),
+                    "language": detected_lang,
+                    "device_used": device_used,
+                    "model": req.model,
+                    "fallback_notice": transcribe.get_last_fallback_notice(),
+                }
+                job.progress = 100.0
+                job.message = f"Transcribed {len(words)} words ({device_used})"
+                job.status = "done"
+            except Exception as exc:
+                if job.cancel_event.is_set():
+                    job.message = "Cancelled"
+                    job.status = "cancelled"
+                else:
+                    job.error = str(exc)
+                    job.message = f"Transcription failed: {exc}"
+                    job.status = "error"
+            finally:
+                if local_tmp:
+                    shutil.rmtree(local_tmp, ignore_errors=True)
+
+        threading.Thread(target=_worker, name=f"cutking-transcribe-{job.id}", daemon=True).start()
+        return {"job_id": job.id}
+
+    # --- Export ---
+
+    @app.post("/api/export")
+    def api_export(body: ExportRequest) -> dict[str, Any]:
+        fmt = body.fmt.strip().lower().lstrip(".")
+        with state.lock:
+            project = _require_project(state)
+            src_path = project.source_path
+
+            # Transcript formats return content directly or write to requested path.
+            if fmt in TRANSCRIPT_FORMATS:
+                content = editor.export_transcript(project, fmt)
+                default_name = f"{Path(src_path).stem}.cutking.{fmt}"
+                if body.output_path:
+                    out_path = Path(body.output_path).expanduser()
+                    _ensure_source_not_overwritten(src_path, out_path)
+                    out_path.parent.mkdir(parents=True, exist_ok=True)
+                    out_path.write_text(content, encoding="utf-8")
+                    return {
+                        "output_path": str(out_path.resolve()),
+                        "filename": out_path.name,
+                        "fmt": fmt,
+                    }
+                return {"content": content, "filename": default_name, "fmt": fmt}
+
+            if fmt not in MEDIA_FORMATS:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Unsupported export format '{fmt}'.",
+                )
+
+            if body.output_path:
+                out_path = Path(body.output_path).expanduser()
+                _ensure_source_not_overwritten(src_path, out_path)
+                out_str = str(out_path.resolve())
+            else:
+                out_str = str(exporter.default_output_path(src_path, fmt))
+                _ensure_source_not_overwritten(src_path, Path(out_str))
+
+            # Snapshot project for thread-safe background export.
+            project_snapshot = Project.from_dict(project.to_dict())
+            fade_ms = body.fade_ms if body.fade_ms is not None else project.settings.fade_ms
+            use_gpu = (
+                bool(body.use_gpu)
+                if body.use_gpu is not None
+                else bool(getattr(project.settings, "use_gpu", True))
+            )
+            audio_norm_mode = (
+                body.audio_norm_mode
+                if body.audio_norm_mode is not None
+                else str(getattr(project.settings, "audio_norm_mode", "off"))
+            )
+            audio_norm_target_db = (
+                float(body.audio_norm_target_db)
+                if body.audio_norm_target_db is not None
+                else float(getattr(project.settings, "audio_norm_target_db", 0.0))
+            )
+
+            job = JobRecord(
+                id=uuid.uuid4().hex[:12],
+                kind="export",
+                status="queued",
+                progress=0.0,
+                message=f"Queued for {fmt.upper()} export",
+            )
+            state.jobs[job.id] = job
+
+        def _worker() -> None:
+            job.status = "running"
+            _update_job_progress(job, 1.0, f"Exporting {fmt.upper()}...")
+            try:
+                with state.export_lock:
+                    result_path = exporter.export_media(
+                        project_snapshot,
+                        out_str,
+                        fmt=fmt,
+                        resolution=body.resolution,
+                        fade_ms=fade_ms,
+                        use_gpu=use_gpu,
+                        audio_norm_mode=audio_norm_mode,
+                        audio_norm_target_db=audio_norm_target_db,
+                        progress_cb=lambda pct, msg="": _call_progress_adapter(
+                            job, pct, msg or f"Exporting {fmt.upper()}..."
+                        ),
+                        cancel_event=job.cancel_event,
+                    )
+                    encoder_used = exporter.get_last_encoder_used()
+                    export_fallback = exporter.get_last_fallback_notice()
+                if job.cancel_event.is_set():
+                    job.status = "cancelled"
+                    job.message = "Export cancelled"
+                    return
+                final_path = str(result_path) if result_path else out_str
+                done_msg = "File exported! Congratulations!"
+                job.result = {
+                    "output_path": final_path,
+                    "filename": Path(final_path).name,
+                    "fmt": fmt,
+                    "encoder_used": encoder_used,
+                    "fallback_notice": export_fallback,
+                    "message": done_msg,
+                }
+                job.progress = 100.0
+                job.message = done_msg
+                job.status = "done"
+            except Exception as exc:
+                if job.cancel_event.is_set():
+                    job.message = "Export cancelled"
+                    job.status = "cancelled"
+                else:
+                    job.error = str(exc)
+                    job.message = f"Export failed: {exc}"
+                    job.status = "error"
+
+        threading.Thread(target=_worker, name=f"cutking-export-{job.id}", daemon=True).start()
+        return {"job_id": job.id, "output_path": out_str, "fmt": fmt}
+
+    # --- Jobs ---
+
+    @app.get("/api/jobs/{job_id}")
+    def api_job_status(job_id: str) -> dict[str, Any]:
+        with state.lock:
+            job = state.jobs.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
+        return job.to_dict()
+
+    @app.post("/api/jobs/{job_id}/cancel")
+    def api_job_cancel(job_id: str) -> dict[str, Any]:
+        with state.lock:
+            job = state.jobs.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
+        job.cancel_event.set()
+        if job.status in {"queued", "running"}:
+            job.message = "Cancelling..."
+        return job.to_dict()
+
+    # --- Settings & Proposals ---
+
+    @app.post("/api/settings")
+    def api_settings_update(body: SettingsUpdateRequest) -> dict[str, Any]:
+        with state.lock:
+            project = _require_project(state)
+            prev_mode = project.settings.profanity_mode
+            _apply_settings_update(project.settings, body)
+            new_mode = project.settings.profanity_mode
+            if body.profanity_mode is not None and new_mode != prev_mode:
+                action = "beep" if new_mode == "beep" else "cut"
+                label = "Profanity (Beep)" if action == "beep" else "Profanity (Cut)"
+                for c in project.proposed_cuts:
+                    if c.kind == "profanity":
+                        c.action = action
+                        c.label = label
+            return _serialize_project_payload(state, project)
+
+    # --- Hidden Profanity Lexicon (counts only — never returns actual words!) ---
+
+    @app.get("/api/profanity/status")
+    def api_profanity_status() -> dict[str, int]:
+        return profanity.get_profanity_stats()
+
+    @app.post("/api/profanity/add")
+    def api_profanity_add(body: ProfanityAddRequest) -> dict[str, int]:
+        return profanity.add_custom_profanity_words(body.words)
+
+    @app.post("/api/profanity/clear-custom")
+    def api_profanity_clear_custom() -> dict[str, int]:
+        return profanity.clear_custom_profanity_words()
+
+    @app.post("/api/propose")
+    def api_propose(body: Optional[SettingsUpdateRequest] = None) -> dict[str, Any]:
+        with state.lock:
+            project = _require_project(state)
+            if body is not None:
+                _apply_settings_update(project.settings, body)
+            wf = state.waveform_cache.get(project.project_id)
+            rms_payload: Any = None
+            hop_ms = 10.0
+            if wf and wf.get("rms_db") is not None:
+                hop_ms = float(wf.get("rms_hop_ms", 10.0))
+                if wf.get("rms_ts") is not None:
+                    rms_payload = (wf["rms_db"], wf["rms_ts"])
+                else:
+                    rms_payload = wf["rms_db"]
+            editor.propose_cuts(project, rms_db=rms_payload, hop_ms=hop_ms)
+            return _serialize_project_payload(state, project)
+
+    @app.post("/api/proposals/status")
+    def api_proposal_status(body: ProposalStatusRequest) -> dict[str, Any]:
+        if body.status not in {"proposed", "dismissed"}:
+            raise HTTPException(
+                status_code=400,
+                detail="status must be 'proposed' or 'dismissed'.",
+            )
+        with state.lock:
+            project = _require_project(state)
+            try:
+                updated = editor.set_proposal_status(project, body.cut_id, body.status)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            if updated is None:
+                raise HTTPException(status_code=404, detail=f"Proposal not found: {body.cut_id}")
+            return _serialize_project_payload(state, project)
+
+    @app.post("/api/proposals/apply")
+    def api_proposals_apply(body: Optional[ProposalsApplyRequest] = None) -> dict[str, Any]:
+        cut_ids = body.cut_ids if body is not None else None
+        with state.lock:
+            project = _require_project(state)
+            editor.apply_proposed_cuts(project, cut_ids=cut_ids)
+            return _serialize_project_payload(state, project)
+
+    @app.post("/api/proposals/clear")
+    def api_proposals_clear() -> dict[str, Any]:
+        with state.lock:
+            project = _require_project(state)
+            editor.clear_proposed_cuts(project)
+            return _serialize_project_payload(state, project)
+
+    # --- Editing & Undo/Redo ---
+
+    @app.post("/api/edit/cut-words")
+    def api_edit_cut_words(body: WordIdsRequest) -> dict[str, Any]:
+        with state.lock:
+            project = _require_project(state)
+            editor.cut_words(project, body.word_ids)
+            return _serialize_project_payload(state, project)
+
+    @app.post("/api/edit/beep-words")
+    def api_edit_beep_words(body: WordIdsRequest) -> dict[str, Any]:
+        with state.lock:
+            project = _require_project(state)
+            editor.beep_words(project, body.word_ids)
+            return _serialize_project_payload(state, project)
+
+    @app.post("/api/edit/beep-range")
+    def api_edit_beep_range(body: CutRangeRequest) -> dict[str, Any]:
+        if body.end <= body.start:
+            raise HTTPException(status_code=400, detail="Beep range end must be greater than start.")
+        with state.lock:
+            project = _require_project(state)
+            try:
+                editor.beep_range(
+                    project,
+                    body.start,
+                    body.end,
+                    label=body.label or "Manual Beep",
+                    snap_to_frames=body.snap_to_frames,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            return _serialize_project_payload(state, project)
+
+    @app.post("/api/edit/restore-words")
+    def api_edit_restore_words(body: WordIdsRequest) -> dict[str, Any]:
+        with state.lock:
+            project = _require_project(state)
+            editor.restore_words(project, body.word_ids)
+            return _serialize_project_payload(state, project)
+
+    @app.post("/api/edit/cut-range")
+    def api_edit_cut_range(body: CutRangeRequest) -> dict[str, Any]:
+        if body.end <= body.start:
+            raise HTTPException(status_code=400, detail="Cut range end must be greater than start.")
+        with state.lock:
+            project = _require_project(state)
+            try:
+                editor.cut_range(
+                    project,
+                    body.start,
+                    body.end,
+                    label=body.label,
+                    snap_to_frames=body.snap_to_frames,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            return _serialize_project_payload(state, project)
+
+    @app.post("/api/edit/restore-range")
+    def api_edit_restore_range(body: RestoreRangeRequest) -> dict[str, Any]:
+        with state.lock:
+            project = _require_project(state)
+            restored = editor.restore_range(project, body.cut_id)
+            if not restored:
+                raise HTTPException(status_code=404, detail=f"Cut range not found: {body.cut_id}")
+            return _serialize_project_payload(state, project)
+
+    @app.post("/api/edit/update-cut")
+    def api_edit_update_cut(body: UpdateCutRequest) -> dict[str, Any]:
+        if body.end <= body.start:
+            raise HTTPException(status_code=400, detail="Cut range end must be greater than start.")
+        with state.lock:
+            project = _require_project(state)
+            try:
+                updated = editor.update_cut_range(
+                    project,
+                    body.cut_id,
+                    body.start,
+                    body.end,
+                    snap_to_frames=body.snap_to_frames,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            if updated is None:
+                raise HTTPException(status_code=404, detail=f"Cut range not found: {body.cut_id}")
+            return _serialize_project_payload(state, project)
+
+    @app.post("/api/edit/restore-interval")
+    def api_edit_restore_interval(body: IntervalRequest) -> dict[str, Any]:
+        if body.end <= body.start:
+            raise HTTPException(status_code=400, detail="Interval end must be greater than start.")
+        with state.lock:
+            project = _require_project(state)
+            try:
+                editor.restore_interval(project, body.start, body.end)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            return _serialize_project_payload(state, project)
+
+    @app.post("/api/edit/reset")
+    def api_edit_reset() -> dict[str, Any]:
+        with state.lock:
+            project = _require_project(state)
+            editor.reset_all_cuts(project)
+            return _serialize_project_payload(state, project)
+
+    @app.post("/api/edit/correct-word")
+    def api_edit_correct_word(body: CorrectWordRequest) -> dict[str, Any]:
+        if not body.text.strip():
+            raise HTTPException(status_code=400, detail="Replacement text cannot be empty.")
+        with state.lock:
+            project = _require_project(state)
+            updated = editor.correct_word(project, body.word_id, body.text)
+            if updated is None:
+                raise HTTPException(status_code=404, detail=f"Word not found: {body.word_id}")
+            return _serialize_project_payload(state, project)
+
+    @app.post("/api/edit/undo")
+    def api_edit_undo() -> dict[str, Any]:
+        with state.lock:
+            project = _require_project(state)
+            editor.undo(project)
+            return _serialize_project_payload(state, project)
+
+    @app.post("/api/edit/redo")
+    def api_edit_redo() -> dict[str, Any]:
+        with state.lock:
+            project = _require_project(state)
+            editor.redo(project)
+            return _serialize_project_payload(state, project)
+
+    # --- Profiles ---
+
+    @app.get("/api/profiles")
+    def api_profiles_list() -> dict[str, Any]:
+        return {"profiles": profiles.list_profiles()}
+
+    @app.post("/api/profiles")
+    def api_profiles_save(body: ProfileSaveRequest) -> dict[str, Any]:
+        try:
+            saved = profiles.save_custom_profile(
+                body.name,
+                body.settings,
+                description=body.description,
+            )
+            return {"profile": saved, "profiles": profiles.list_profiles()}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/profiles/{name}")
+    def api_profiles_delete(name: str) -> dict[str, Any]:
+        try:
+            deleted = profiles.delete_custom_profile(name)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not deleted:
+            raise HTTPException(status_code=404, detail=f"Profile not found: {name}")
+        return {"deleted": name, "profiles": profiles.list_profiles()}
+
+    # --- UI Preferences ---
+
+    @app.get("/api/ui-prefs")
+    def api_ui_prefs_get() -> dict[str, Any]:
+        return _load_ui_prefs(state.ui_prefs_path)
+
+    @app.post("/api/ui-prefs")
+    async def api_ui_prefs_set(request: Request) -> dict[str, Any]:
+        data = await request.json()
+        if not isinstance(data, dict):
+            raise HTTPException(status_code=400, detail="Preferences payload must be a JSON object.")
+        return _save_ui_prefs(state.ui_prefs_path, data)
+
+    # --- Reveal in file manager (Windows Explorer / macOS Finder / Linux) ---
+
+    @app.post("/api/reveal")
+    def api_reveal(body: PathRequest) -> dict[str, Any]:
+        target = Path(body.path).expanduser()
+        if not target.exists():
+            raise HTTPException(status_code=404, detail=f"Path not found: {body.path}")
+        norm = os.path.normpath(str(target.resolve()))
+        if any(ch in norm for ch in ('"', "\r", "\n")):
+            raise HTTPException(status_code=400, detail="Invalid characters in path.")
+        if sys.platform.startswith("win"):
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            if target.is_dir():
+                cmd = f'explorer.exe "{norm}"'
+            else:
+                # Pass raw string so list2cmdline does not escape quotes around /select path.
+                cmd = f'explorer.exe /select,"{norm}"'
+            subprocess.Popen(cmd, creationflags=creationflags)
+        elif sys.platform == "darwin":
+            cmd_list = ["open", norm] if target.is_dir() else ["open", "-R", norm]
+            subprocess.Popen(cmd_list)
+        else:
+            opener = shutil.which("xdg-open")
+            if opener:
+                folder = norm if target.is_dir() else str(Path(norm).parent)
+                subprocess.Popen([opener, folder])
+        return {"revealed": norm}
+
+    # --- Static frontend or Stage-1 placeholder ---
+
+    static_dir = root / "cutking" / "static"
+    if (static_dir / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="static")
+    else:
+
+        @app.get("/", response_class=HTMLResponse)
+        def _placeholder() -> str:
+            return _PLACEHOLDER_HTML
+
+    return app
