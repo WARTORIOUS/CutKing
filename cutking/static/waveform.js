@@ -138,6 +138,7 @@
       this.opts = options || {};
       this.onSeek = this.opts.onSeek || function () {};
       this.onRangeSelect = this.opts.onRangeSelect || function () {};
+      this.onMarksChange = this.opts.onMarksChange || function () {};
       this.onUpdateCut = this.opts.onUpdateCut || function () {};
       this.onViewChange = this.opts.onViewChange || function () {};
       this.onStopPlayback = this.opts.onStopPlayback || function () {};
@@ -175,12 +176,14 @@
       this.zoomFactor = 1;
 
       // Premiere-style interaction state
-      this.mode = null; // null | "scrub" | "pan" | "resize" | "select"
+      this.mode = null; // null | "scrub" | "pan" | "resize" | "select" | "drag-mark"
       this.dragStartX = 0;
       this.dragStartView = 0;
       this.dragHasMoved = false;
       this.resizeTarget = null;
+      this.dragMarkTarget = null; // "in" | "out"
       this.hoverHandle = null;
+      this.hoverMark = null; // "in" | "out"
       this.selection = null; // { start, end }
       this.markInTime = null;
       this.markOutTime = null;
@@ -312,8 +315,24 @@
       this.selection = null;
       this.markInTime = null;
       this.markOutTime = null;
+      this.onMarksChange({ inTime: null, outTime: null });
       this.onRangeSelect(null);
       this.fit();
+    }
+
+    setDurationOnly(duration) {
+      const dur = Math.max(0, Number(duration) || 0);
+      if (dur <= 0) return;
+      this.duration = dur;
+      if (this.viewEnd <= 0 || this.zoomFactor <= 1.01) {
+        this.viewEnd = dur;
+      } else {
+        this.viewEnd = Math.min(dur, this.viewEnd);
+        this.viewStart = Math.max(0, Math.min(this.viewStart, this.viewEnd - 0.1));
+      }
+      this._syncScrollbar();
+      this.onViewChange(this.getViewState());
+      this.render();
     }
 
     setCuts(proposedCuts, appliedCuts, mergedIntervals, fadeMs, advisorySpans) {
@@ -346,13 +365,17 @@
 
     // ---- Mark In / Out & Selection ----
     setMarks(inSec, outSec) {
-      this.markInTime = Number.isFinite(inSec) ? this._snapTime(inSec) : null;
-      this.markOutTime = Number.isFinite(outSec) ? this._snapTime(outSec) : null;
+      const hasIn = inSec !== null && inSec !== undefined && Number.isFinite(Number(inSec));
+      const hasOut = outSec !== null && outSec !== undefined && Number.isFinite(Number(outSec));
+      this.markInTime = hasIn ? this._snapTime(Number(inSec)) : null;
+      this.markOutTime = hasOut ? this._snapTime(Number(outSec)) : null;
       if (this.markInTime !== null && this.markOutTime !== null && this.markOutTime > this.markInTime) {
         this.selection = { start: this.markInTime, end: this.markOutTime };
+        this.onMarksChange({ inTime: this.markInTime, outTime: this.markOutTime });
         this.onRangeSelect({ start: this.selection.start, end: this.selection.end });
       } else {
         this.selection = null;
+        this.onMarksChange({ inTime: this.markInTime, outTime: this.markOutTime });
         this.onRangeSelect(null);
       }
       this.render();
@@ -371,6 +394,7 @@
       this.selection = null;
       this.markInTime = null;
       this.markOutTime = null;
+      this.onMarksChange({ inTime: null, outTime: null });
       if (hadAnything) this.onRangeSelect(null);
       this.render();
     }
@@ -582,6 +606,32 @@
       return ((t - this.viewStart) / span) * this.width;
     }
 
+    _findMarkHandleAt(x, y) {
+      if (this.duration <= 0) return null;
+      const tol = y <= this.rulerHeight ? 12 : 7;
+      let best = null;
+      let bestDist = tol + 0.1;
+      if (this.markInTime !== null && this.markInTime >= this.viewStart && this.markInTime <= this.viewEnd) {
+        const ix = this._timeToX(this.markInTime);
+        const dIn = Math.abs(x - ix);
+        const badgeHit = y <= 14 && x >= ix - 2 && x <= ix + 13;
+        if ((badgeHit || dIn <= tol) && dIn < bestDist) {
+          bestDist = dIn;
+          best = "in";
+        }
+      }
+      if (this.markOutTime !== null && this.markOutTime >= this.viewStart && this.markOutTime <= this.viewEnd) {
+        const ox = this._timeToX(this.markOutTime);
+        const dOut = Math.abs(x - ox);
+        const badgeHit = y <= 14 && x >= ox - 13 && x <= ox + 2;
+        if ((badgeHit || dOut <= tol) && dOut < bestDist) {
+          bestDist = dOut;
+          best = "out";
+        }
+      }
+      return best;
+    }
+
     _findEditableHandleAt(x, y) {
       if (y < this.rulerHeight || this.duration <= 0) return null;
       const hitTol = 6;
@@ -698,7 +748,38 @@
     }
 
     _applyDragAtPointerX(x) {
-      if (this.mode === "resize" && this.resizeTarget) {
+      if (this.mode === "drag-mark" && this.dragMarkTarget) {
+        const t = this._snapTime(Math.max(0, Math.min(this.duration, this._xToTime(x))));
+        const minDur = this._minCutSec();
+        if (this.dragMarkTarget === "in") {
+          if (this.markOutTime !== null && t > this.markOutTime - minDur) {
+            this.markInTime = Math.max(0, this.markOutTime - minDur);
+          } else {
+            this.markInTime = t;
+          }
+        } else {
+          if (this.markInTime !== null && t < this.markInTime + minDur) {
+            this.markOutTime = Math.min(this.duration, this.markInTime + minDur);
+          } else {
+            this.markOutTime = t;
+          }
+        }
+        if (this.markInTime !== null && this.markOutTime !== null && this.markOutTime > this.markInTime) {
+          this.selection = { start: this.markInTime, end: this.markOutTime };
+          this._updateTooltip(
+            x,
+            "In→Out: " + this._formatTipTime(this.markInTime) + " – " + this._formatTipTime(this.markOutTime) + " (" + (this.markOutTime - this.markInTime).toFixed(2) + "s)"
+          );
+        } else {
+          this.selection = null;
+          this._updateTooltip(
+            x,
+            (this.dragMarkTarget === "in" ? "Mark In { " : "Mark Out } ") + this._formatTipTime(this.dragMarkTarget === "in" ? this.markInTime : this.markOutTime)
+          );
+        }
+        this.onMarksChange({ inTime: this.markInTime, outTime: this.markOutTime });
+        this.render();
+      } else if (this.mode === "resize" && this.resizeTarget) {
         const rt = this.resizeTarget;
         const minDur = this._minCutSec();
         const t = this._snapTime(Math.max(0, Math.min(this.duration, this._xToTime(x))));
@@ -733,7 +814,7 @@
 
     _updateEdgeScroll(localX) {
       this._lastPointerX = localX;
-      const active = this.mode === "select" || this.mode === "resize" || this.mode === "scrub";
+      const active = this.mode === "select" || this.mode === "resize" || this.mode === "scrub" || this.mode === "drag-mark";
       const margin = 36;
       const outLeft = localX < margin;
       const outRight = localX > this.width - margin;
@@ -827,6 +908,18 @@
         // Stop playback immediately when clicking anywhere on the bottom timeline
         this.onStopPlayback();
 
+        // Mark In/Out draggable marker handle takes priority (ruler badge or vertical line)
+        if (!evt.shiftKey) {
+          const markHit = this._findMarkHandleAt(x, y);
+          if (markHit) {
+            this.mode = "drag-mark";
+            this.dragMarkTarget = markHit;
+            c.style.cursor = "ew-resize";
+            try { c.setPointerCapture(evt.pointerId); } catch (_) {}
+            return;
+          }
+        }
+
         // Shift+Click / Shift+Drag -> extend existing selection (takes priority over resize handles)
         if (evt.shiftKey && y > this.rulerHeight) {
           const t = this._snapTime(this._xToTime(x));
@@ -907,6 +1000,12 @@
           return;
         }
 
+        if (this.mode === "drag-mark" && this.dragMarkTarget) {
+          this._applyDragAtPointerX(x);
+          this._updateEdgeScroll(x);
+          return;
+        }
+
         if (this.mode === "resize" && this.resizeTarget) {
           this._applyDragAtPointerX(x);
           this._updateEdgeScroll(x);
@@ -933,11 +1032,16 @@
         }
 
         // Hover state
-        const h = this._findEditableHandleAt(x, y);
-        const prevKey = this.hoverHandle ? (this.hoverHandle.cutId + ":" + this.hoverHandle.edge) : "";
-        const nextKey = h ? (h.cut.id + ":" + h.edge) : "";
+        const mHit = this._findMarkHandleAt(x, y);
+        const h = mHit ? null : this._findEditableHandleAt(x, y);
+        const prevKey = (this.hoverMark || "") + "|" + (this.hoverHandle ? (this.hoverHandle.cutId + ":" + this.hoverHandle.edge) : "");
+        const nextKey = (mHit || "") + "|" + (h ? (h.cut.id + ":" + h.edge) : "");
+        this.hoverMark = mHit;
         this.hoverHandle = h ? { cutId: h.cut.id, edge: h.edge } : null;
-        if (h) {
+        if (mHit) {
+          c.style.cursor = "ew-resize";
+          this._updateTooltip(x, mHit === "in" ? "Drag to move Mark In {" : "Drag to move Mark Out }");
+        } else if (h) {
           c.style.cursor = "ew-resize";
           this._updateTooltip(x, "Drag to resize " + kindColors(h.cut.kind).name.toLowerCase() + " cut");
         } else {
@@ -960,6 +1064,21 @@
         const { x } = localXY(evt);
         c.style.cursor = "crosshair";
 
+        if (prevMode === "drag-mark") {
+          this.dragMarkTarget = null;
+          if (this.markInTime !== null && this.markOutTime !== null && this.markOutTime > this.markInTime) {
+            this.selection = { start: this.markInTime, end: this.markOutTime };
+            this.onMarksChange({ inTime: this.markInTime, outTime: this.markOutTime });
+            this.onRangeSelect({ start: this.selection.start, end: this.selection.end });
+          } else {
+            this.selection = null;
+            this.onMarksChange({ inTime: this.markInTime, outTime: this.markOutTime });
+            this.onRangeSelect(null);
+          }
+          this.render();
+          return;
+        }
+
         if (prevMode === "resize" && this.resizeTarget) {
           const rt = this.resizeTarget;
           this.resizeTarget = null;
@@ -979,12 +1098,10 @@
         if (prevMode === "select") {
           const minDur = this._minCutSec();
           if (this.dragHasMoved && this.selection && (this.selection.end - this.selection.start) >= minDur * 0.9) {
+            this.onMarksChange({ inTime: this.markInTime, outTime: this.markOutTime });
             this.onRangeSelect({ start: this.selection.start, end: this.selection.end });
           } else {
-            this.selection = null;
-            this.markInTime = null;
-            this.markOutTime = null;
-            this.onRangeSelect(null);
+            // Plain click seeks playhead WITHOUT wiping existing Mark In / Mark Out!
             const t = this._snapTime(this._xToTime(x));
             this.currentTime = t;
             this.onSeek(t, { dragging: false });

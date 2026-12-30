@@ -138,7 +138,7 @@ def test_v25_api_endpoints_and_ui_prefs(tmp_path: Path) -> None:
     rh = client.get("/api/health")
     assert rh.status_code == 200
     health = rh.json()
-    assert health["version"] == "2.5.0"
+    assert health["version"] == "2.9.0"
     assert health["default_model"] == transcribe.recommended_default_model()
 
     rp = client.get("/api/ui-prefs")

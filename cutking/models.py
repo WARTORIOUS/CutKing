@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 import uuid
 
+from cutking.mastering import MasteringConfig
+
 DEFAULT_HESITATION_FILLERS: list[str] = [
     "um",
     "uh",
@@ -40,7 +42,7 @@ DEFAULT_FILLER_WORDS: list[str] = list(DEFAULT_HESITATION_FILLERS)
 VALID_CUT_KINDS = ("silence", "filler", "unnecessary", "profanity", "manual")
 VALID_CUT_ACTIONS = ("cut", "beep")
 VALID_PROFANITY_MODES = ("beep", "cut")
-BEEP_FREQUENCY_PRESETS = (800, 1000, 1200, 1500)
+BEEP_FREQUENCY_PRESETS = (0, 800, 1000, 1200, 1500)
 VALID_CUT_STATUSES = ("proposed", "applied", "dismissed")
 VALID_AUDIO_NORM_MODES = (
     "off",
@@ -247,7 +249,8 @@ class EditSettings:
         if pmode not in VALID_PROFANITY_MODES:
             pmode = "beep"
         self.profanity_mode = pmode
-        self.beep_frequency_hz = int(round(_clamp(self.beep_frequency_hz, 300.0, 3000.0)))
+        raw_hz = int(round(float(self.beep_frequency_hz)))
+        self.beep_frequency_hz = 0 if raw_hz <= 0 else int(round(_clamp(raw_hz, 300.0, 3000.0)))
         self.beep_volume_db = _clamp(self.beep_volume_db, -24.0, 0.0)
         self.beep_min_duration_ms = _clamp(self.beep_min_duration_ms, 150.0, 1200.0)
         self.beep_attack_ms = _clamp(self.beep_attack_ms, 1.0, 50.0)
@@ -344,7 +347,7 @@ class EditSettings:
             cut_unnecessary=bool(data.get("cut_unnecessary", False)),
             cut_profanity=bool(data.get("cut_profanity", False)),
             profanity_mode=str(data.get("profanity_mode", "beep")),
-            beep_frequency_hz=int(data.get("beep_frequency_hz", 1000)),
+            beep_frequency_hz=1000 if data.get("beep_frequency_hz") is None else int(data.get("beep_frequency_hz")),
             beep_volume_db=float(data.get("beep_volume_db", -6.0)),
             beep_min_duration_ms=float(data.get("beep_min_duration_ms", 400.0)),
             beep_attack_ms=float(data.get("beep_attack_ms", 5.0)),
@@ -426,6 +429,152 @@ class MediaInfo:
         )
 
 
+DEFAULT_LAYER_COLORS: tuple[str, ...] = (
+    "#0D9488",  # teal
+    "#D97706",  # amber
+    "#2563EB",  # cobalt
+    "#BE185D",  # rose
+    "#4F46E5",  # indigo
+    "#15803D",  # forest
+    "#B45309",  # ochre
+    "#7C3AED",  # violet
+)
+
+
+@dataclass
+class AudioClip:
+    id: str = field(default_factory=lambda: f"clip_{uuid.uuid4().hex[:8]}")
+    media_path: str = ""
+    name: str = ""
+    start_sec: float = 0.0
+    duration_sec: float = 0.0
+    trim_in_sec: float = 0.0
+    trim_out_sec: float = 0.0
+    fade_in_ms: float = 0.0
+    fade_out_ms: float = 0.0
+    peak_db: Optional[float] = None
+
+    def __post_init__(self) -> None:
+        self.clamp()
+
+    def clamp(self) -> None:
+        self.start_sec = max(0.0, float(self.start_sec or 0.0))
+        self.duration_sec = max(0.0, float(self.duration_sec or 0.0))
+        self.trim_in_sec = max(0.0, float(self.trim_in_sec or 0.0))
+        raw_out = float(self.trim_out_sec or 0.0)
+        if self.duration_sec > 0.0:
+            if raw_out <= 0.0 or raw_out > self.duration_sec:
+                raw_out = self.duration_sec
+            self.trim_in_sec = min(self.trim_in_sec, max(0.0, self.duration_sec - 0.05))
+            if raw_out <= self.trim_in_sec + 0.02:
+                raw_out = self.duration_sec
+        self.trim_out_sec = max(self.trim_in_sec, raw_out)
+        self.fade_in_ms = _clamp(self.fade_in_ms, 0.0, 5000.0)
+        self.fade_out_ms = _clamp(self.fade_out_ms, 0.0, 5000.0)
+        if self.peak_db is not None:
+            self.peak_db = float(self.peak_db)
+
+    def effective_duration(self) -> float:
+        end = self.trim_out_sec if self.trim_out_sec > self.trim_in_sec else self.duration_sec
+        return max(0.0, end - self.trim_in_sec)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": str(self.id),
+            "media_path": str(self.media_path),
+            "name": str(self.name),
+            "start_sec": round(float(self.start_sec), 4),
+            "duration_sec": round(float(self.duration_sec), 4),
+            "trim_in_sec": round(float(self.trim_in_sec), 4),
+            "trim_out_sec": round(float(self.trim_out_sec), 4),
+            "fade_in_ms": round(float(self.fade_in_ms), 1),
+            "fade_out_ms": round(float(self.fade_out_ms), 1),
+            "peak_db": round(float(self.peak_db), 2) if self.peak_db is not None else None,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> AudioClip:
+        raw_peak = data.get("peak_db")
+        return cls(
+            id=str(data.get("id") or f"clip_{uuid.uuid4().hex[:8]}"),
+            media_path=str(data.get("media_path", "")),
+            name=str(data.get("name", "")),
+            start_sec=float(data.get("start_sec", 0.0)),
+            duration_sec=float(data.get("duration_sec", 0.0)),
+            trim_in_sec=float(data.get("trim_in_sec", 0.0)),
+            trim_out_sec=float(data.get("trim_out_sec", data.get("duration_sec", 0.0))),
+            fade_in_ms=float(data.get("fade_in_ms", 0.0)),
+            fade_out_ms=float(data.get("fade_out_ms", 0.0)),
+            peak_db=float(raw_peak) if raw_peak is not None else None,
+        )
+
+
+@dataclass
+class AudioLayer:
+    id: str = field(default_factory=lambda: f"layer_{uuid.uuid4().hex[:8]}")
+    name: str = "Music 1"
+    muted: bool = False
+    solo: bool = False
+    audio_norm_mode: str = "off"
+    audio_norm_target_db: float = 0.0
+    mastering: MasteringConfig = field(default_factory=MasteringConfig)
+    clips: list[AudioClip] = field(default_factory=list)
+    color: str = "#0D9488"
+
+    def __post_init__(self) -> None:
+        self.clamp()
+
+    def clamp(self) -> None:
+        self.name = (str(self.name or "Audio Layer").strip() or "Audio Layer")[:48]
+        self.muted = bool(self.muted)
+        self.solo = bool(self.solo)
+        mode = str(self.audio_norm_mode or "off").strip().lower()
+        if mode not in VALID_AUDIO_NORM_MODES:
+            mode = "off"
+        self.audio_norm_mode = mode
+        if mode == "adjust_gain":
+            self.audio_norm_target_db = _clamp(self.audio_norm_target_db, -24.0, 24.0)
+        else:
+            self.audio_norm_target_db = _clamp(self.audio_norm_target_db, -24.0, 0.0)
+        if not isinstance(self.mastering, MasteringConfig):
+            self.mastering = MasteringConfig.from_dict(self.mastering)
+        self.mastering.clamp()
+        self.color = str(self.color or "#0D9488").strip() or "#0D9488"
+
+    def peak_db(self) -> Optional[float]:
+        peaks = [float(c.peak_db) for c in self.clips if c.peak_db is not None]
+        return max(peaks) if peaks else None
+
+    def to_dict(self) -> dict[str, Any]:
+        pk = self.peak_db()
+        return {
+            "id": str(self.id),
+            "name": str(self.name),
+            "muted": bool(self.muted),
+            "solo": bool(self.solo),
+            "audio_norm_mode": str(self.audio_norm_mode),
+            "audio_norm_target_db": round(float(self.audio_norm_target_db), 2),
+            "peak_db": round(float(pk), 2) if pk is not None else None,
+            "mastering": self.mastering.to_dict(),
+            "clips": [c.to_dict() for c in self.clips],
+            "color": str(self.color),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> AudioLayer:
+        return cls(
+            id=str(data.get("id") or f"layer_{uuid.uuid4().hex[:8]}"),
+            name=str(data.get("name", "Music 1")),
+            muted=bool(data.get("muted", False)),
+            solo=bool(data.get("solo", False)),
+            audio_norm_mode=str(data.get("audio_norm_mode", "off")),
+            audio_norm_target_db=float(data.get("audio_norm_target_db", 0.0)),
+            mastering=MasteringConfig.from_dict(data.get("mastering")),
+            clips=[AudioClip.from_dict(c) for c in (data.get("clips") or [])],
+            color=str(data.get("color") or "#0D9488"),
+        )
+
+
 @dataclass
 class Project:
     project_id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
@@ -441,6 +590,10 @@ class Project:
     proposed_cuts: list[CutRange] = field(default_factory=list)
     applied_cuts: list[CutRange] = field(default_factory=list)
     settings: EditSettings = field(default_factory=EditSettings)
+    audio_layers: list[AudioLayer] = field(default_factory=list)
+    main_audio_muted: bool = False
+    main_audio_solo: bool = False
+    main_mastering: MasteringConfig = field(default_factory=MasteringConfig)
     undo_stack: list[dict[str, Any]] = field(default_factory=list)
     redo_stack: list[dict[str, Any]] = field(default_factory=list)
 
@@ -583,6 +736,10 @@ class Project:
             "proposed_cuts": [c.to_dict() for c in self.proposed_cuts],
             "applied_cuts": [c.to_dict() for c in self.applied_cuts],
             "settings": self.settings.to_dict(),
+            "audio_layers": [l.to_dict() for l in self.audio_layers],
+            "main_audio_muted": bool(self.main_audio_muted),
+            "main_audio_solo": bool(self.main_audio_solo),
+            "main_mastering": self.main_mastering.to_dict(),
             "can_undo": bool(self.undo_stack),
             "can_redo": bool(self.redo_stack),
         }
@@ -607,6 +764,10 @@ class Project:
             proposed_cuts=[CutRange.from_dict(c) for c in data.get("proposed_cuts", [])],
             applied_cuts=[CutRange.from_dict(c) for c in data.get("applied_cuts", [])],
             settings=EditSettings.from_dict(data.get("settings", {})),
+            audio_layers=[AudioLayer.from_dict(l) for l in (data.get("audio_layers") or [])],
+            main_audio_muted=bool(data.get("main_audio_muted", False)),
+            main_audio_solo=bool(data.get("main_audio_solo", False)),
+            main_mastering=MasteringConfig.from_dict(data.get("main_mastering")),
             undo_stack=list(data.get("undo_stack", [])),
             redo_stack=list(data.get("redo_stack", [])),
         )

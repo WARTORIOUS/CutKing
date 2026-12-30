@@ -81,6 +81,7 @@ hiddenimports = [
     "cutking.cuda_runtime",
     "cutking.editor",
     "cutking.exporter",
+    "cutking.mastering",
     "cutking.media",
     "cutking.models",
     "cutking.paths",

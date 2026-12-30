@@ -14,8 +14,9 @@ from typing import Any, Callable, Optional
 
 import numpy as np
 
+from cutking.mastering import build_mastering_ffmpeg_filters
 from cutking.media import CREATE_NO_WINDOW, has_ffmpeg
-from cutking.models import Project, VALID_AUDIO_NORM_MODES, merge_intervals
+from cutking.models import AudioLayer, Project, VALID_AUDIO_NORM_MODES, merge_intervals
 
 OUTPUT_SAMPLE_RATE = 48000
 CHUNK_SEGMENT_LIMIT = 60
@@ -639,15 +640,19 @@ def _apply_censor_beeps_postpass(
         shutil.move(str(src_media), str(dst_media))
         return
 
+    is_silence = float(beep_frequency_hz) <= 0.0
     if progress_cb is not None:
-        progress_cb(91.0, f"Applying {len(beep_intervals)} censor beep(s)...")
+        if is_silence:
+            progress_cb(91.0, f"Muting {len(beep_intervals)} interval(s)...")
+        else:
+            progress_cb(91.0, f"Applying {len(beep_intervals)} censor beep(s)...")
 
     measured_peak = _measure_volumedetect_peak_db(src_media)
     ref_peak_db = measured_peak if measured_peak is not None else -6.0
     beep_db = max(-24.0, min(-3.0, ref_peak_db + float(beep_volume_db)))
-    beep_amp = float(10.0 ** (beep_db / 20.0))
+    beep_amp = 0.0 if is_silence else float(10.0 ** (beep_db / 20.0))
 
-    freq_hz = max(300.0, min(3000.0, float(beep_frequency_hz)))
+    freq_hz = 0.0 if is_silence else max(300.0, min(3000.0, float(beep_frequency_hz)))
     attack_sec = max(0.001, min(0.050, float(beep_attack_ms) / 1000.0))
     release_sec = max(0.001, min(0.060, float(beep_release_ms) / 1000.0))
     sr = OUTPUT_SAMPLE_RATE
@@ -788,6 +793,8 @@ def _apply_censor_beeps_postpass(
 
                     duck_gain = np.minimum(duck_gain, local_duck)
 
+                    if is_silence:
+                        continue
                     # Sine beep envelope inside [bs, be] with raised-cosine attack and release
                     if np.any(in_mask):
                         tb = t[in_mask]
@@ -800,15 +807,20 @@ def _apply_censor_beeps_postpass(
                             env = np.minimum(env, 0.5 * (1.0 - np.cos(np.pi * ur)))
                         beep_env[in_mask] = np.maximum(beep_env[in_mask], env.astype(np.float32))
 
-                tone = (np.sin(2.0 * np.pi * freq_hz * t) * beep_amp).astype(np.float32) * beep_env
-                pcm[:, 0] = np.clip(pcm[:, 0] * duck_gain + tone, -0.999, 0.999)
-                pcm[:, 1] = np.clip(pcm[:, 1] * duck_gain + tone, -0.999, 0.999)
+                if is_silence:
+                    pcm[:, 0] = np.clip(pcm[:, 0] * duck_gain, -0.999, 0.999)
+                    pcm[:, 1] = np.clip(pcm[:, 1] * duck_gain, -0.999, 0.999)
+                else:
+                    tone = (np.sin(2.0 * np.pi * freq_hz * t) * beep_amp).astype(np.float32) * beep_env
+                    pcm[:, 0] = np.clip(pcm[:, 0] * duck_gain + tone, -0.999, 0.999)
+                    pcm[:, 1] = np.clip(pcm[:, 1] * duck_gain + tone, -0.999, 0.999)
                 enc_proc.stdin.write(pcm.tobytes())
 
             idx0 += n_frames
             if expected_duration > 0.0 and progress_cb is not None:
                 frac = max(0.0, min(1.0, (idx0 / sr) / expected_duration))
-                progress_cb(91.0 + 7.5 * frac, f"Applying censor beeps ({idx0 / sr:.1f}s)")
+                label = "Muting audio" if is_silence else "Applying censor beeps"
+                progress_cb(91.0 + 7.5 * frac, f"{label} ({idx0 / sr:.1f}s)")
 
         enc_proc.stdin.close()
         dec_rc = dec_proc.wait()
@@ -836,6 +848,208 @@ def _apply_censor_beeps_postpass(
     if enc_rc != 0:
         msg = b"".join(enc_err).decode("utf-8", "replace")[-1200:].strip()
         raise RuntimeError(f"FFmpeg beep encode failed (exit {enc_rc}): {msg}")
+
+
+def _active_multitrack_info(
+    project: Project,
+    include_main_audio: bool,
+) -> tuple[bool, bool, list[AudioLayer]]:
+    """Return (needs_multitrack_postpass, main_active, active_extra_layers)."""
+    any_solo = bool(getattr(project, "main_audio_solo", False)) or any(
+        l.solo for l in (project.audio_layers or [])
+    )
+    main_muted = bool(getattr(project, "main_audio_muted", False))
+    main_active = include_main_audio and (not main_muted) and (not any_solo or project.main_audio_solo)
+    active_layers: list[AudioLayer] = []
+    for layer in (project.audio_layers or []):
+        if layer.muted:
+            continue
+        if any_solo and not layer.solo:
+            continue
+        valid_clips = [
+            c
+            for c in layer.clips
+            if c.media_path and Path(c.media_path).is_file() and c.effective_duration() > 0.02
+        ]
+        if valid_clips:
+            active_layers.append(layer)
+    main_master_on = bool(
+        include_main_audio
+        and getattr(project, "main_mastering", None) is not None
+        and project.main_mastering.enabled
+    )
+    needs_postpass = bool(active_layers) or main_master_on or (include_main_audio and (main_muted or any_solo))
+    return needs_postpass, main_active, active_layers
+
+
+def _mix_multitrack_audio_postpass(
+    src_media: Path,
+    dst_media: Path,
+    *,
+    project: Project,
+    main_active: bool,
+    active_layers: list[AudioLayer],
+    out_fmt: str,
+    include_video: bool,
+    include_main_audio: bool,
+    expected_duration: float,
+    tmp_dir: Path,
+    progress_cb: Optional[Callable[[float, str], None]],
+    cancel_event: Optional[threading.Event],
+) -> None:
+    """Mix edited A1 audio with independent extra sound layers and per-layer Gain + Mastering."""
+    if progress_cb is not None:
+        progress_cb(93.0, "Mixing audio layers & applying mastering…")
+
+    cmd: list[str] = [
+        "ffmpeg",
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-progress",
+        "pipe:1",
+        "-nostats",
+        "-i",
+        str(src_media),
+    ]
+
+    filter_lines: list[str] = []
+    sr = OUTPUT_SAMPLE_RATE
+    dur = max(0.05, float(expected_duration))
+
+    # Main A1 branch
+    if include_main_audio:
+        main_chain = [f"aresample={sr}", "aformat=sample_fmts=fltp:channel_layouts=stereo"]
+        if not main_active:
+            main_chain.append("volume=0")
+        elif getattr(project, "main_mastering", None) is not None and project.main_mastering.enabled:
+            main_chain.extend(build_mastering_ffmpeg_filters(project.main_mastering))
+        filter_lines.append(f"[0:a]{','.join(main_chain)}[a_main]")
+    else:
+        filter_lines.append(
+            f"anullsrc=r={sr}:cl=stereo,atrim=0:{dur:.6f},asetpts=PTS-STARTPTS[a_main]"
+        )
+
+    layer_labels: list[str] = []
+    next_input_idx = 1
+
+    for li, layer in enumerate(active_layers):
+        valid_clips = [
+            c
+            for c in layer.clips
+            if c.media_path and Path(c.media_path).is_file() and c.effective_duration() > 0.02
+        ]
+        if not valid_clips:
+            continue
+
+        clip_labels: list[str] = []
+        measured_peaks: list[float] = []
+        for ci, clip in enumerate(valid_clips):
+            clip_path = Path(clip.media_path).expanduser().resolve()
+            cmd.extend(["-i", str(clip_path)])
+            in_idx = next_input_idx
+            next_input_idx += 1
+
+            if layer.audio_norm_mode in ("normalize_peaks", "normalize_max"):
+                if clip.peak_db is not None:
+                    measured_peaks.append(float(clip.peak_db))
+                else:
+                    pk = _measure_volumedetect_peak_db(clip_path)
+                    if pk is not None:
+                        measured_peaks.append(pk)
+
+            trim_in = max(0.0, float(clip.trim_in_sec))
+            trim_out = float(clip.trim_out_sec if clip.trim_out_sec > trim_in else clip.duration_sec)
+            if trim_out <= trim_in + 0.01:
+                continue
+            eff_dur = max(0.01, trim_out - trim_in)
+
+            chain = [
+                f"aresample={sr}",
+                "aformat=sample_fmts=fltp:channel_layouts=stereo",
+                f"atrim=start={trim_in:.6f}:end={trim_out:.6f}",
+                "asetpts=PTS-STARTPTS",
+            ]
+            fi = min(eff_dur * 0.45, max(0.0, float(clip.fade_in_ms) / 1000.0))
+            fo = min(eff_dur * 0.45, max(0.0, float(clip.fade_out_ms) / 1000.0))
+            if fi >= 0.002:
+                chain.append(f"afade=t=in:st=0:d={fi:.6f}:curve=qsin")
+            if fo >= 0.002:
+                chain.append(f"afade=t=out:st={max(0.0, eff_dur - fo):.6f}:d={fo:.6f}:curve=qsin")
+            delay_ms = int(round(max(0.0, float(clip.start_sec)) * 1000.0))
+            if delay_ms > 0:
+                chain.append(f"adelay={delay_ms}|{delay_ms}")
+
+            lbl = f"[lc_{li}_{ci}]"
+            filter_lines.append(f"[{in_idx}:a]{','.join(chain)}{lbl}")
+            clip_labels.append(lbl)
+
+        if not clip_labels:
+            continue
+
+        post_chain: list[str] = []
+        layer_peak = max(measured_peaks) if measured_peaks else None
+        norm_filter = _build_audio_norm_filter(
+            layer.audio_norm_mode, layer.audio_norm_target_db, layer_peak
+        )
+        if norm_filter:
+            post_chain.append(norm_filter)
+        if layer.mastering and layer.mastering.enabled:
+            post_chain.extend(build_mastering_ffmpeg_filters(layer.mastering))
+
+        out_lbl = f"[a_layer_{li}]"
+        if len(clip_labels) == 1:
+            if post_chain:
+                filter_lines.append(f"{clip_labels[0]}{','.join(post_chain)}{out_lbl}")
+            else:
+                filter_lines.append(f"{clip_labels[0]}anull{out_lbl}")
+        else:
+            joined = "".join(clip_labels)
+            if post_chain:
+                filter_lines.append(
+                    f"{joined}amix=inputs={len(clip_labels)}:duration=longest:dropout_transition=0:normalize=0,"
+                    f"{','.join(post_chain)}{out_lbl}"
+                )
+            else:
+                filter_lines.append(
+                    f"{joined}amix=inputs={len(clip_labels)}:duration=longest:dropout_transition=0:normalize=0{out_lbl}"
+                )
+        layer_labels.append(out_lbl)
+
+    if layer_labels:
+        all_inputs = "[a_main]" + "".join(layer_labels)
+        total_in = 1 + len(layer_labels)
+        filter_lines.append(
+            f"{all_inputs}amix=inputs={total_in}:duration=first:dropout_transition=0:normalize=0,"
+            f"atrim=0:{dur:.6f},asetpts=PTS-STARTPTS,"
+            "alimiter=limit=0.988:attack=5:release=50:level=disabled[aout]"
+        )
+    else:
+        filter_lines.append(f"[a_main]atrim=0:{dur:.6f},asetpts=PTS-STARTPTS[aout]")
+
+    script_file = tmp_dir / "multitrack_mix.ffscript"
+    script_file.write_text(";\n".join(filter_lines), encoding="utf-8")
+
+    cmd.extend(["-filter_complex_script", str(script_file)])
+    if include_video:
+        cmd.extend(["-map", "0:v", "-map", "[aout]", "-c:v", "copy"])
+        if out_fmt == "mp4":
+            cmd.extend(["-movflags", "+faststart"])
+    else:
+        cmd.extend(["-map", "[aout]", "-vn"])
+    cmd.extend(_audio_codec_args(out_fmt))
+    cmd.append(str(dst_media))
+
+    _run_ffmpeg(
+        cmd,
+        expected_duration=expected_duration,
+        progress_cb=progress_cb,
+        progress_base=93.0,
+        progress_span=6.0,
+        label="Mixing layers",
+        cancel_event=cancel_event,
+    )
 
 
 def export_media(
@@ -900,9 +1114,10 @@ def export_media(
     is_audio_only = out_fmt in AUDIO_FORMATS
     include_video = (not is_audio_only) and bool(project.media.has_video)
     include_audio = bool(project.media.has_audio)
-    if is_audio_only and not include_audio:
+    apply_multitrack, main_active, active_layers = _active_multitrack_info(project, include_audio)
+    if is_audio_only and not include_audio and not active_layers:
         raise ValueError("Source media has no audio stream to export.")
-    if not include_video and not include_audio:
+    if not include_video and not include_audio and not active_layers:
         raise ValueError("Source media has neither video nor audio streams.")
 
     apply_norm = include_audio and eff_norm_mode != "off"
@@ -927,7 +1142,7 @@ def export_media(
         else []
     )
     apply_beeps = include_audio and bool(mapped_beeps)
-    has_postpass = apply_norm or apply_beeps
+    has_postpass = apply_norm or apply_beeps or apply_multitrack
 
     total_frames = sum(ef - sf for sf, ef in frame_segments)
     total_expected_dur = total_frames / fps
@@ -1130,7 +1345,11 @@ def export_media(
 
         cur_media = pre_norm_target
         if apply_norm:
-            norm_target = (tmp_dir / f"post_norm.{out_fmt}") if apply_beeps else dst
+            norm_target = (
+                (tmp_dir / f"post_norm.{out_fmt}")
+                if (apply_beeps or apply_multitrack)
+                else dst
+            )
             _apply_audio_norm_postpass(
                 cur_media,
                 norm_target,
@@ -1145,9 +1364,10 @@ def export_media(
             cur_media = norm_target
 
         if apply_beeps:
+            beep_target = (tmp_dir / f"post_beep.{out_fmt}") if apply_multitrack else dst
             _apply_censor_beeps_postpass(
                 cur_media,
-                dst,
+                beep_target,
                 beep_intervals=mapped_beeps,
                 out_fmt=out_fmt,
                 include_video=include_video,
@@ -1156,6 +1376,23 @@ def export_media(
                 beep_attack_ms=float(project.settings.beep_attack_ms),
                 beep_release_ms=float(project.settings.beep_release_ms),
                 expected_duration=total_expected_dur,
+                progress_cb=progress_cb,
+                cancel_event=cancel_event,
+            )
+            cur_media = beep_target
+
+        if apply_multitrack:
+            _mix_multitrack_audio_postpass(
+                cur_media,
+                dst,
+                project=project,
+                main_active=main_active,
+                active_layers=active_layers,
+                out_fmt=out_fmt,
+                include_video=include_video,
+                include_main_audio=include_audio,
+                expected_duration=total_expected_dur,
+                tmp_dir=tmp_dir,
                 progress_cb=progress_cb,
                 cancel_event=cancel_event,
             )

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CutKing v2.5 — Calm Offline Video Editing Like Text</title>
+  <title>CutKing v2.9 — Calm Offline Video Editing Like Text</title>
   <link rel="icon" type="image/png" href="/cutking-logo.png">
   <link rel="alternate icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="/styles.css">
@@ -13,7 +13,7 @@
     <!-- ================= TOP BAR (SINGLE CLEAN ROW) ================= -->
     <header class="topbar" role="banner">
       <div class="topbar-left">
-        <div class="brand" title="CutKing v2.5 — 100% offline transcript-based video editor">
+        <div class="brand" title="CutKing v2.9 — 100% offline transcript-based video editor">
           <img class="brand-icon" src="/cutking-logo.png" alt="CutKing logo">
           <span class="brand-name">CutKing</span>
         </div>
@@ -286,6 +286,7 @@
                 <div class="profanity-freq-row">
                   <label for="sel-beep-freq">Beep Tone</label>
                   <select id="sel-beep-freq" class="select-input select-xs">
+                    <option value="0">Silence (Mute)</option>
                     <option value="800">800 Hz (Warm)</option>
                     <option value="1000" selected>1,000 Hz (TV Classic)</option>
                     <option value="1200">1,200 Hz (Bright)</option>
@@ -306,8 +307,9 @@
       </aside>
     </main>
 
-    <!-- ================= BOTTOM PREMIERE-STYLE WAVEFORM TIMELINE ================= -->
-    <footer class="timeline-dock" aria-label="Waveform Timeline">
+    <!-- ================= BOTTOM PREMIERE-STYLE MULTI-TRACK TIMELINE ================= -->
+    <footer class="timeline-dock" aria-label="Multi-Track Waveform Timeline">
+      <div id="timeline-resizer" class="timeline-resizer" title="Drag to resize timeline height" role="separator" aria-orientation="horizontal"></div>
       <div class="transport-bar">
         <div class="transport-left">
           <div class="time-metric"><span>Orig</span><strong id="metric-orig">0:00.0</strong></div>
@@ -364,16 +366,44 @@
         </div>
       </div>
 
-      <div class="waveform-wrap">
-        <canvas id="waveform-canvas"></canvas>
-        <div id="wave-tooltip" class="wave-tooltip" hidden></div>
-        <div id="wave-range-pill" class="wave-range-pill" hidden>
-          <span id="wave-range-label">0.0s</span>
-          <button id="btn-wave-cut-range" class="btn btn-xs btn-danger-soft" type="button">Cut</button>
-          <button id="btn-wave-beep-range" class="btn btn-xs btn-profanity-soft" type="button" title="Keep footage and replace audio with a censor beep">Beep</button>
-          <button id="btn-wave-keep-range" class="btn btn-xs" type="button">Restore</button>
-          <button id="btn-wave-play-range" class="btn btn-xs btn-primary" type="button">Play</button>
-          <button id="btn-wave-clear-range" class="btn btn-xs btn-ghost" type="button">Clear</button>
+      <div class="timeline-tracks-grid">
+        <!-- LEFT TRACK RAIL: Layer Up/Down/+ Controls & Per-Layer Headers -->
+        <div class="track-rail" aria-label="Audio layer controls">
+          <div class="track-rail-bar">
+            <button id="btn-layer-up" class="btn-rail" type="button" title="Move selected audio layer up" aria-label="Move layer up" disabled>▲</button>
+            <button id="btn-layer-down" class="btn-rail" type="button" title="Move selected audio layer down" aria-label="Move layer down" disabled>▼</button>
+            <button id="btn-layer-add" class="btn-rail btn-rail-add" type="button" title="Add independent music / sound layer" aria-label="Add audio layer" disabled>+ Layer</button>
+          </div>
+          <div class="track-header track-main" data-layer-id="main">
+            <div class="track-header-top">
+              <span class="track-badge track-badge-main">A1</span>
+              <span class="track-name" title="Main video / dialogue track (cuts affect A1 only)">Main</span>
+            </div>
+            <div class="track-header-actions">
+              <button id="btn-main-mute" class="btn-trk" type="button" title="Mute main audio (A1)">M</button>
+              <button id="btn-main-solo" class="btn-trk" type="button" title="Solo main audio (A1)">S</button>
+              <button id="btn-main-gain" class="btn-trk btn-trk-wide" type="button" title="Audio Gain for A1">Gain</button>
+              <button id="btn-main-fx" class="btn-trk btn-trk-wide" type="button" title="Audio Mastering for A1">FX</button>
+            </div>
+          </div>
+          <div id="extra-track-headers" class="extra-track-headers"></div>
+        </div>
+
+        <!-- RIGHT TRACK LANES: A1 Dialogue Waveform + Independent Extra Music/SFX Lanes -->
+        <div class="timeline-lanes-col">
+          <div class="waveform-wrap">
+            <canvas id="waveform-canvas"></canvas>
+            <div id="wave-tooltip" class="wave-tooltip" hidden></div>
+            <div id="wave-range-pill" class="wave-range-pill" hidden>
+              <span id="wave-range-label">0.0s</span>
+              <button id="btn-wave-cut-range" class="btn btn-xs btn-danger-soft" type="button">Cut</button>
+              <button id="btn-wave-beep-range" class="btn btn-xs btn-profanity-soft" type="button" title="Keep footage and replace audio with a censor beep">Beep</button>
+              <button id="btn-wave-keep-range" class="btn btn-xs" type="button">Restore</button>
+              <button id="btn-wave-play-range" class="btn btn-xs btn-primary" type="button">Play</button>
+              <button id="btn-wave-clear-range" class="btn btn-xs btn-ghost" type="button">Clear</button>
+            </div>
+          </div>
+          <div id="extra-tracks-lanes" class="extra-tracks-lanes" aria-label="Independent sound layers"></div>
         </div>
       </div>
 
@@ -597,6 +627,110 @@
     </div>
   </div>
 
+  <!-- ================= PREMIERE-STYLE AUDIO MASTERING MODAL ================= -->
+  <div id="mastering-modal-backdrop" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="mst-modal-title">
+    <div class="modal modal-mastering">
+      <div class="modal-header">
+        <h2 id="mst-modal-title">Audio Mastering</h2>
+        <button id="btn-mst-close" class="btn btn-sm btn-icon btn-ghost" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body mst-body">
+        <div class="mst-top-row">
+          <button id="mst-power-btn" class="mst-power-btn" type="button" aria-pressed="false" title="Toggle mastering ON / Bypass">
+            <span class="mst-power-dot" aria-hidden="true"></span>
+            <span id="mst-power-label">Bypass</span>
+          </button>
+          <label class="mst-preset-wrap" for="mst-preset">
+            <span>Presets:</span>
+            <select id="mst-preset" class="select-input mst-preset-select"></select>
+          </label>
+          <button id="btn-mst-reset" class="btn btn-sm btn-ghost" type="button">Reset</button>
+        </div>
+        <div id="mst-preset-desc" class="mst-preset-desc">Original unprocessed sound with no EQ or effects.</div>
+
+        <div class="mst-grid">
+          <!-- Left: Equalizer Graph & 3-Band Controls -->
+          <div class="mst-eq-col">
+            <div class="mst-panel-label">Equalizer <span class="mst-hint">(drag handles on graph)</span></div>
+            <canvas id="mst-eq-canvas" class="mst-eq-canvas"></canvas>
+            <div class="mst-bands">
+              <div class="mst-band-row">
+                <label class="mst-band-check"><input id="mst-ls-en" type="checkbox"> <span>Low Shelf</span></label>
+                <label class="mst-num"><span>Freq</span><input id="mst-ls-freq" type="number" min="20" max="500" step="1" value="30"><i>Hz</i></label>
+                <label class="mst-num"><span>Gain</span><input id="mst-ls-gain" type="number" min="-24" max="24" step="0.5" value="0"><i>dB</i></label>
+                <label class="mst-num"><span>Q</span><input id="mst-ls-q" type="number" min="0.2" max="12" step="0.1" value="0.7"></label>
+              </div>
+              <div class="mst-band-row">
+                <label class="mst-band-check"><input id="mst-pk-en" type="checkbox"> <span>Peaking</span></label>
+                <label class="mst-num"><span>Freq</span><input id="mst-pk-freq" type="number" min="40" max="16000" step="1" value="1844"><i>Hz</i></label>
+                <label class="mst-num"><span>Gain</span><input id="mst-pk-gain" type="number" min="-24" max="24" step="0.5" value="0"><i>dB</i></label>
+                <label class="mst-num"><span>Q</span><input id="mst-pk-q" type="number" min="0.2" max="12" step="0.1" value="0.3"></label>
+              </div>
+              <div class="mst-band-row">
+                <label class="mst-band-check"><input id="mst-hs-en" type="checkbox"> <span>High Shelf</span></label>
+                <label class="mst-num"><span>Freq</span><input id="mst-hs-freq" type="number" min="1500" max="20000" step="10" value="12000"><i>Hz</i></label>
+                <label class="mst-num"><span>Gain</span><input id="mst-hs-gain" type="number" min="-24" max="24" step="0.5" value="0"><i>dB</i></label>
+                <label class="mst-num"><span>Q</span><input id="mst-hs-q" type="number" min="0.2" max="12" step="0.1" value="0.7"></label>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Mastering Modules -->
+          <div class="mst-fx-col">
+            <div class="mst-fx-card">
+              <div class="slider-head">
+                <label for="mst-reverb">Reverb <span class="help-tip" tabindex="0" data-tip="Adds gentle room ambience and space to music or effects.">?</span></label>
+                <span id="mst-reverb-val" class="slider-val">0 %</span>
+              </div>
+              <input id="mst-reverb" type="range" min="0" max="100" step="1" value="0">
+            </div>
+
+            <div class="mst-fx-card">
+              <div class="slider-head">
+                <label for="mst-exciter">Exciter <span class="help-tip" tabindex="0" data-tip="Adds subtle upper-harmonic sparkle (Retro, Tape, or Tube character).">?</span></label>
+                <span id="mst-exciter-val" class="slider-val">0 %</span>
+              </div>
+              <div class="mst-radio-row">
+                <label><input type="radio" name="mst-exciter-mode" value="retro" checked> Retro</label>
+                <label><input type="radio" name="mst-exciter-mode" value="tape"> Tape</label>
+                <label><input type="radio" name="mst-exciter-mode" value="tube"> Tube</label>
+              </div>
+              <input id="mst-exciter" type="range" min="0" max="100" step="1" value="0">
+            </div>
+
+            <div class="mst-fx-card">
+              <div class="slider-head">
+                <label for="mst-widener">Widener <span class="help-tip" tabindex="0" data-tip="Negative narrows toward mono; positive widens stereo so background music wraps around centered speech.">?</span></label>
+                <span id="mst-widener-val" class="slider-val">0 %</span>
+              </div>
+              <input id="mst-widener" type="range" min="-100" max="100" step="1" value="0">
+            </div>
+
+            <div class="mst-fx-card">
+              <div class="slider-head">
+                <label for="mst-maximizer">Loudness Maximizer <span class="help-tip" tabindex="0" data-tip="Gentle compression and limiting to smooth out volume swings without clipping.">?</span></label>
+                <span id="mst-maximizer-val" class="slider-val">0 %</span>
+              </div>
+              <input id="mst-maximizer" type="range" min="0" max="100" step="1" value="0">
+            </div>
+
+            <div class="mst-fx-card">
+              <div class="slider-head">
+                <label for="mst-out-gain">Output Gain</label>
+                <span id="mst-out-gain-val" class="slider-val">0 dB</span>
+              </div>
+              <input id="mst-out-gain" type="range" min="-30" max="15" step="0.5" value="0">
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-mst-cancel" class="btn" type="button">Cancel</button>
+        <button id="btn-mst-ok" class="btn btn-primary" type="button">Apply</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ================= EXPORT MODAL ================= -->
   <div id="export-modal-backdrop" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="export-modal-title">
     <div class="modal">
@@ -711,7 +845,7 @@
       </div>
       <div class="modal-body credits-body">
         <img class="credits-icon" src="/cutking-logo.png" alt="CutKing logo">
-        <p style="margin:0;font-size:14.5px;font-weight:700;">CutKing v2.5 — Edit video as calmly as reading text</p>
+        <p style="margin:0;font-size:14.5px;font-weight:700;">CutKing v2.9 — Edit video as calmly as reading text</p>
         <p style="margin:0;color:var(--text-muted);font-size:13px;line-height:1.55;max-width:430px;">
           Built by <strong>David William Beck</strong> and <strong>Antigravity</strong> as part of the King Suite alongside <strong>PasteKing</strong> and <strong>SpeakKing</strong>.
         </p>
@@ -819,6 +953,7 @@
 
   <script src="/themes.js"></script>
   <script src="/bees.js"></script>
+  <script src="/mastering.js"></script>
   <script src="/player.js"></script>
   <script src="/waveform.js"></script>
   <script src="/app.js"></script>

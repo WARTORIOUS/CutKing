@@ -10,12 +10,16 @@ from typing import Any, Optional
 import numpy as np
 
 from cutking.models import (
+    AudioClip,
+    AudioLayer,
     CutRange,
+    DEFAULT_LAYER_COLORS,
     Project,
     VALID_CUT_KINDS,
     Word,
     merge_intervals,
 )
+from cutking.mastering import MasteringConfig
 from cutking import profanity as profanity_lib
 
 MAX_UNDO_DEPTH = 100
@@ -53,6 +57,10 @@ def _snapshot(project: Project) -> dict[str, Any]:
         "manual_cuts": [c.to_dict() for c in project.manual_cuts],
         "applied_cuts": [c.to_dict() for c in project.applied_cuts],
         "proposed_cuts": [c.to_dict() for c in project.proposed_cuts],
+        "audio_layers": [l.to_dict() for l in project.audio_layers],
+        "main_audio_muted": bool(project.main_audio_muted),
+        "main_audio_solo": bool(project.main_audio_solo),
+        "main_mastering": project.main_mastering.to_dict(),
     }
 
 
@@ -74,6 +82,14 @@ def _restore_snapshot(project: Project, snap: dict[str, Any]) -> None:
     project.manual_cuts = [CutRange.from_dict(c) for c in snap.get("manual_cuts", [])]
     project.applied_cuts = [CutRange.from_dict(c) for c in snap.get("applied_cuts", [])]
     project.proposed_cuts = [CutRange.from_dict(c) for c in snap.get("proposed_cuts", [])]
+    if "audio_layers" in snap:
+        project.audio_layers = [AudioLayer.from_dict(l) for l in (snap.get("audio_layers") or [])]
+    if "main_audio_muted" in snap:
+        project.main_audio_muted = bool(snap.get("main_audio_muted", False))
+    if "main_audio_solo" in snap:
+        project.main_audio_solo = bool(snap.get("main_audio_solo", False))
+    if "main_mastering" in snap:
+        project.main_mastering = MasteringConfig.from_dict(snap.get("main_mastering"))
 
 
 def _push_undo(project: Project) -> None:
@@ -1472,3 +1488,170 @@ def export_transcript(project: Project, fmt: str = "txt") -> str:
         return "\n".join(lines) + ("\n" if lines else "")
 
     raise ValueError(f"Unsupported transcript format: '{fmt}'. Use txt, md, srt, vtt, or json.")
+
+
+# ---------------------------------------------------------------------------
+# Multi-Track Independent Audio Layers & Mastering helpers (all undoable)
+# ---------------------------------------------------------------------------
+
+
+def _next_layer_name(project: Project) -> str:
+    used = {l.name.lower() for l in project.audio_layers}
+    idx = len(project.audio_layers) + 1
+    while f"music {idx}" in used:
+        idx += 1
+    return f"Music {idx}"
+
+
+def add_audio_layer(
+    project: Project,
+    name: Optional[str] = None,
+    color: Optional[str] = None,
+) -> AudioLayer:
+    _push_undo(project)
+    layer_name = (str(name).strip() if name else "") or _next_layer_name(project)
+    layer_color = color or DEFAULT_LAYER_COLORS[len(project.audio_layers) % len(DEFAULT_LAYER_COLORS)]
+    layer = AudioLayer(name=layer_name, color=layer_color)
+    project.audio_layers.append(layer)
+    return layer
+
+
+def find_audio_layer(project: Project, layer_id: str) -> Optional[AudioLayer]:
+    for layer in project.audio_layers:
+        if layer.id == layer_id:
+            return layer
+    return None
+
+
+def update_audio_layer(project: Project, layer_id: str, patch: dict[str, Any]) -> bool:
+    if layer_id == "main":
+        _push_undo(project)
+        if "muted" in patch and patch["muted"] is not None:
+            project.main_audio_muted = bool(patch["muted"])
+        if "solo" in patch and patch["solo"] is not None:
+            project.main_audio_solo = bool(patch["solo"])
+        settings_patch: dict[str, Any] = {}
+        if "audio_norm_mode" in patch and patch["audio_norm_mode"] is not None:
+            settings_patch["audio_norm_mode"] = patch["audio_norm_mode"]
+        if "audio_norm_target_db" in patch and patch["audio_norm_target_db"] is not None:
+            settings_patch["audio_norm_target_db"] = patch["audio_norm_target_db"]
+        if settings_patch:
+            project.settings.update(settings_patch)
+        if "mastering" in patch and isinstance(patch["mastering"], dict):
+            project.main_mastering.update(patch["mastering"])
+        return True
+
+    layer = find_audio_layer(project, layer_id)
+    if layer is None:
+        return False
+    _push_undo(project)
+    if "name" in patch and patch["name"] is not None:
+        layer.name = str(patch["name"])
+    if "muted" in patch and patch["muted"] is not None:
+        layer.muted = bool(patch["muted"])
+    if "solo" in patch and patch["solo"] is not None:
+        layer.solo = bool(patch["solo"])
+    if "audio_norm_mode" in patch and patch["audio_norm_mode"] is not None:
+        layer.audio_norm_mode = str(patch["audio_norm_mode"])
+    if "audio_norm_target_db" in patch and patch["audio_norm_target_db"] is not None:
+        layer.audio_norm_target_db = float(patch["audio_norm_target_db"])
+    if "color" in patch and patch["color"] is not None:
+        layer.color = str(patch["color"])
+    if "mastering" in patch and isinstance(patch["mastering"], dict):
+        layer.mastering.update(patch["mastering"])
+    layer.clamp()
+    return True
+
+
+def delete_audio_layer(project: Project, layer_id: str) -> Optional[AudioLayer]:
+    for idx, layer in enumerate(project.audio_layers):
+        if layer.id == layer_id:
+            _push_undo(project)
+            return project.audio_layers.pop(idx)
+    return None
+
+
+def reorder_audio_layer(project: Project, layer_id: str, direction: str) -> bool:
+    idx = next((i for i, l in enumerate(project.audio_layers) if l.id == layer_id), None)
+    if idx is None:
+        return False
+    d = str(direction or "").strip().lower()
+    if d == "up" and idx > 0:
+        _push_undo(project)
+        project.audio_layers[idx - 1], project.audio_layers[idx] = (
+            project.audio_layers[idx],
+            project.audio_layers[idx - 1],
+        )
+        return True
+    if d == "down" and idx < len(project.audio_layers) - 1:
+        _push_undo(project)
+        project.audio_layers[idx + 1], project.audio_layers[idx] = (
+            project.audio_layers[idx],
+            project.audio_layers[idx + 1],
+        )
+        return True
+    return False
+
+
+def add_audio_clip(project: Project, layer_id: str, clip: AudioClip) -> Optional[AudioClip]:
+    layer = find_audio_layer(project, layer_id)
+    if layer is None:
+        return None
+    _push_undo(project)
+    clip.clamp()
+    layer.clips.append(clip)
+    return clip
+
+
+def update_audio_clip(
+    project: Project,
+    layer_id: str,
+    clip_id: str,
+    patch: dict[str, Any],
+) -> Optional[AudioClip]:
+    src_layer = find_audio_layer(project, layer_id)
+    if src_layer is None:
+        return None
+    clip_idx = next((i for i, c in enumerate(src_layer.clips) if c.id == clip_id), None)
+    if clip_idx is None:
+        return None
+
+    target_layer_id = patch.get("target_layer_id")
+    dst_layer = src_layer
+    if target_layer_id and target_layer_id != layer_id:
+        cand = find_audio_layer(project, str(target_layer_id))
+        if cand is None:
+            return None
+        dst_layer = cand
+
+    _push_undo(project)
+    clip = src_layer.clips[clip_idx]
+    if "start_sec" in patch and patch["start_sec"] is not None:
+        clip.start_sec = float(patch["start_sec"])
+    if "trim_in_sec" in patch and patch["trim_in_sec"] is not None:
+        clip.trim_in_sec = float(patch["trim_in_sec"])
+    if "trim_out_sec" in patch and patch["trim_out_sec"] is not None:
+        clip.trim_out_sec = float(patch["trim_out_sec"])
+    if "fade_in_ms" in patch and patch["fade_in_ms"] is not None:
+        clip.fade_in_ms = float(patch["fade_in_ms"])
+    if "fade_out_ms" in patch and patch["fade_out_ms"] is not None:
+        clip.fade_out_ms = float(patch["fade_out_ms"])
+    if "name" in patch and patch["name"] is not None:
+        clip.name = str(patch["name"])
+    clip.clamp()
+
+    if dst_layer is not src_layer:
+        src_layer.clips.pop(clip_idx)
+        dst_layer.clips.append(clip)
+    return clip
+
+
+def delete_audio_clip(project: Project, layer_id: str, clip_id: str) -> Optional[AudioClip]:
+    layer = find_audio_layer(project, layer_id)
+    if layer is None:
+        return None
+    for idx, clip in enumerate(layer.clips):
+        if clip.id == clip_id:
+            _push_undo(project)
+            return layer.clips.pop(idx)
+    return None

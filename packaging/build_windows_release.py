@@ -1,4 +1,4 @@
-"""Build, verify, smoke-test, and package CutKing v2.8.0 for Windows x64."""
+"""Build, verify, smoke-test, and package CutKing v2.9.0 for Windows x64."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-VERSION = "2.8.0"
+VERSION = "2.9.0"
 ROOT = Path(__file__).resolve().parent.parent
 DIST_DIR = ROOT / "dist" / "CutKing"
 OUT_DIR = ROOT / "packaging" / "out"
@@ -78,7 +78,12 @@ def _smoke_test_exe(exe_path: Path) -> None:
         assert health.get("has_ffmpeg") is True, f"Bundled FFmpeg not detected: {health}"
         pstats = health.get("profanity_stats") or {}
         assert int(pstats.get("builtin_count", 0)) >= 800, f"Bundled lexicon missing: {pstats}"
-        print(f"[build] SMOKE TEST OK: status=ok has_ffmpeg=True lexicon={pstats.get('builtin_count')}")
+        mst_url = f"http://127.0.0.1:{port}/api/mastering/presets"
+        with urllib.request.urlopen(mst_url, timeout=2.0) as mresp:
+            mst_data = json.loads(mresp.read().decode("utf-8"))
+        presets = mst_data.get("presets") or []
+        assert len(presets) == 11, f"Expected 11 mastering presets, got {len(presets)}"
+        print(f"[build] SMOKE TEST OK: status=ok has_ffmpeg=True lexicon={pstats.get('builtin_count')} mastering_presets={len(presets)}")
     finally:
         if proc.poll() is None:
             subprocess.run(

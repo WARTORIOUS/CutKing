@@ -293,3 +293,65 @@ def test_beep_and_cut_export_1000hz_and_alt_freq(tmp_path: Path) -> None:
     pcm800 = _read_audio_pcm(out_800, sr=sr)
     f800, _ = _dominant_freq_and_rms(pcm800[int(3.08 * sr) : int(3.42 * sr)], sr)
     assert abs(f800 - 800.0) <= 15.0, f"Expected ~800 Hz, got {f800:.1f} Hz"
+
+
+def test_beep_silence_mute_mode_export_and_settings(tmp_path: Path) -> None:
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+
+    # 1. EditSettings preserves 0 through clamp / to_dict / from_dict
+    s = EditSettings(beep_frequency_hz=0)
+    assert s.beep_frequency_hz == 0
+    d = s.to_dict()
+    assert d["beep_frequency_hz"] == 0
+    s2 = EditSettings.from_dict(d)
+    assert s2.beep_frequency_hz == 0
+    s.update({"beep_frequency_hz": 0})
+    assert s.beep_frequency_hz == 0
+
+    # 2. API persists beep_frequency_hz = 0 without falling back to 1000
+    src = _make_tone_mp4(tmp_path, duration=5.0, freq_hz=220.0)
+    app = create_app(repo_root=tmp_path)
+    client = TestClient(app)
+    r_open = client.post("/api/project/open", json={"path": str(src)})
+    assert r_open.status_code == 200
+    r_set = client.post("/api/settings", json={"beep_frequency_hz": 0})
+    assert r_set.status_code == 200
+    assert r_set.json()["settings"]["beep_frequency_hz"] == 0
+
+    # 3. Export with silence beep mode mutes interval cleanly with no 1 kHz tone
+    info = media.probe_media(src)
+    proj = Project(
+        name="Silence Beep Test",
+        source_path=str(src),
+        media=info,
+        settings=EditSettings(
+            use_gpu=False,
+            beep_frequency_hz=0,
+            beep_attack_ms=5.0,
+            beep_release_ms=15.0,
+            fade_ms=20.0,
+        ),
+    )
+    editor.beep_range(proj, 2.0, 2.8, label="Silent Censor")
+    out_sil = tmp_path / "out_silence.mp4"
+    exporter.export_media(proj, out_sil, fmt="mp4", use_gpu=False)
+    assert out_sil.is_file()
+
+    sr = 48000
+    pcm = _read_audio_pcm(out_sil, sr=sr)
+    assert abs((len(pcm) / sr) - 5.0) < 0.12
+
+    muted_slice = pcm[int(2.08 * sr) : int(2.72 * sr)]
+    _, rms_muted = _dominant_freq_and_rms(muted_slice, sr)
+    assert rms_muted < 0.003, f"Expected near-zero RMS inside muted window, got {rms_muted:.6f}"
+
+    clean_before = pcm[int(0.5 * sr) : int(1.5 * sr)]
+    f_before, rms_before = _dominant_freq_and_rms(clean_before, sr)
+    assert abs(f_before - 220.0) <= 15.0
+    assert rms_before > 0.03
+
+    clean_after = pcm[int(3.2 * sr) : int(4.2 * sr)]
+    f_after, rms_after = _dominant_freq_and_rms(clean_after, sr)
+    assert abs(f_after - 220.0) <= 15.0
+    assert rms_after > 0.03

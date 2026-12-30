@@ -5,7 +5,7 @@
   <p><strong>Free, calm, offline video editing — edit talking-head videos simply by editing their transcript.</strong></p>
 
   <p>
-    <a href="https://github.com/WARTORIOUS/CutKing/releases/latest"><strong>⬇ Download CutKing v2.8.0</strong></a> ·
+    <a href="https://github.com/WARTORIOUS/CutKing/releases/latest"><strong>⬇ Download CutKing v2.9.0</strong></a> ·
     <a href="https://www.dwbeck.com/blog/cutking.html">Website Guide</a> ·
     <a href="THIRD_PARTY_NOTICES.md">Third-Party Notices</a> ·
     <a href="https://www.paypal.me/dwbeck">Buy Me a Coffee</a>
@@ -26,9 +26,9 @@ Grab the latest ready-to-use files from **[GitHub Releases](https://github.com/W
 
 | Platform | Recommended File | Portable / Archive |
 | --- | --- | --- |
-| **Windows 10/11 (64-bit)** | `CutKing-Setup-v2.8.0-win64.exe` (installer with Start Menu folder) | `CutKing-v2.8.0-win64-portable.zip` (unzip & run) |
-| **macOS (Apple Silicon)** | `CutKing-v2.8.0-macos-arm64.zip` (contains `CutKing.app`) | Included in the same ZIP |
-| **Linux (64-bit)** | `CutKing-v2.8.0-linux-x64.tar.gz` | `CutKing-v2.8.0-linux-x64.zip` |
+| **Windows 10/11 (64-bit)** | `CutKing-Setup-v2.9.0-win64.exe` (installer with Start Menu folder) | `CutKing-v2.9.0-win64-portable.zip` (unzip & run) |
+| **macOS (Apple Silicon)** | `CutKing-v2.9.0-macos-arm64.zip` (contains `CutKing.app`) | Included in the same ZIP |
+| **Linux (64-bit)** | `CutKing-v2.9.0-linux-x64.tar.gz` | `CutKing-v2.9.0-linux-x64.zip` |
 
 > **First-launch notes (because these free builds are unsigned):**
 > - **Windows:** If Microsoft Defender SmartScreen shows a blue box, click **More info → Run anyway**.
@@ -38,10 +38,26 @@ Grab the latest ready-to-use files from **[GitHub Releases](https://github.com/W
 
 ---
 
+## What's New in v2.9.0
+
+- **Independent multi-track sound layers** — Click **`+ Layer`** on the left rail to add as many background music or sound-effect tracks (`A2`, `A3`, `A4`…) as you need. Reorder layers with **`▲` / `▼`**, drag clips horizontally to place them anywhere on the timeline, trim their edges, and **keep cutting dialogue on `A1` without ever cutting or interrupting your music tracks**.
+- **Per-layer Audio Gain** — Every track (`A1`, `A2`, `A3`…) has its own **Mute (`M`)**, **Solo (`S`)**, and Premiere-style **Gain** modal (*Set/Adjust Gain*, *Normalise Max Peak*, *Normalise All Peaks*, and *YouTube −14 LUFS*).
+- **Audio Mastering & EQ (`FX`)** — Shape each layer live and on export with **11 studio presets** including **`Make Room For Vocals`** (gently scoops `1844 Hz` and widens the stereo field so speech cuts cleanly through background music), a draggable 3-band EQ curve (*Low Shelf*, *Peaking*, *High Shelf*), Reverb, Exciter (*Retro / Tape / Tube*), Stereo Widener, Loudness Maximizer, and Output Gain.
+- **New `Silence (Mute)` censor option** — Choose **Silence (Mute)** alongside `800`, `1,000`, `1,200`, and `1,500 Hz` tones to smoothly mute flagged words with zero clicks and no tone.
+- **Rock-solid `Mark In {` & `Mark Out }`** — Single-clicking the waveform moves the playhead without clearing your marks, `{` and `}` markers are draggable directly on the timeline, `Delete` / `Backspace` / `R` work on marked ranges, and `Alt+X` clears marks cleanly.
+
+<p align="center">
+  <img src="docs/images/cutking-multitrack.png" alt="CutKing v2.9.0 multi-track timeline with independent music layers and Mark In/Out markers" width="880">
+</p>
+
+<p align="center">
+  <img src="docs/images/cutking-mastering.png" alt="CutKing v2.9.0 Audio Mastering popup showing Make Room For Vocals EQ curve" width="880">
+</p>
+
 ## Why People Like CutKing
 
 - **Edit video like a document** — Click or drag across words to cut, restore, or play them. The transcript **never jumps** while you edit.
-- **Automatic pause, filler & profanity helpers** — Proposes cuts for long silences (red), hesitation fillers like *um/uh* (yellow), optional unnecessary words (blue), and an optional **hidden profanity filter** (pink) with your choice of **Cut** or **1,000 Hz TV censor Beep**.
+- **Automatic pause, filler & profanity helpers** — Proposes cuts for long silences (red), hesitation fillers like *um/uh* (yellow), optional unnecessary words (blue), and an optional **hidden profanity filter** (pink) with your choice of **Cut**, **Silence (Mute)**, or **censor Beep** (`800`–`1,500 Hz`).
 - **Premiere-style bottom-up waveform** — Zoom smoothly down to individual frames, see exact timecode and dB levels on hover, drag cut handles directly, use **Mark In `{` / Mark Out `}`**, and toggle **Volume Rainbow** colours.
 - **Kind to your eyes** — 10 calm colour themes (including *Warm Sepia*, *Classic Paper*, *Midnight Ink*, and *Classic '98*), single / 1.5 / double spacing, optional visual breaks every 6 lines, and optional alternating or rainbow line colours for dyslexia comfort.
 - **Smooth sound on headphones** — Adjustable audio cross-fades (default `20 ms`, plus a one-click `100 ms Headphone` preset) and Premiere-style **Audio Gain / Peak Normalisation** so cuts never pop or click.

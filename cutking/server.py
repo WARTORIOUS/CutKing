@@ -23,11 +23,21 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from cutking import cuda_runtime, editor, exporter, media, paths, profanity, profiles, transcribe
-from cutking.models import EditSettings, Project
+from cutking import (
+    cuda_runtime,
+    editor,
+    exporter,
+    mastering,
+    media,
+    paths,
+    profanity,
+    profiles,
+    transcribe,
+)
+from cutking.models import AudioClip, EditSettings, Project
 
 APP_NAME = "CutKing"
-APP_VERSION = "2.5.0"
+APP_VERSION = "2.9.0"
 
 TRANSCRIPT_FORMATS = {"txt", "md", "srt", "vtt", "json"}
 MEDIA_FORMATS = {"mp4", "webm", "wav", "mp3", "m4a"}
@@ -101,7 +111,7 @@ _PLACEHOLDER_HTML = """<!doctype html>
 </head>
 <body>
   <div class="card">
-    <h1>CutKing v2.5.0</h1>
+    <h1>CutKing v2.9.0</h1>
     <p>The local API server is running and ready.</p>
     <p>Frontend assets have not been placed in <code>cutking/static/</code> yet.</p>
     <p><a href="/api/health">Check /api/health</a></p>
@@ -144,6 +154,8 @@ class AppState:
         self.project_path: Optional[str] = None
         self.media_map: dict[str, str] = {}
         self.waveform_cache: dict[str, dict[str, Any]] = {}
+        self.clip_media_map: dict[str, str] = {}
+        self.clip_waveform_cache: dict[str, dict[str, Any]] = {}
         self.temp_wavs: dict[str, str] = {}
         self.temp_dirs: list[str] = []
         self.jobs: dict[str, JobRecord] = {}
@@ -274,6 +286,42 @@ class ProfileSaveRequest(BaseModel):
     name: str
     description: str = ""
     settings: dict[str, Any]
+
+
+class AudioLayerCreateRequest(BaseModel):
+    name: Optional[str] = None
+    color: Optional[str] = None
+
+
+class AudioLayerUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    muted: Optional[bool] = None
+    solo: Optional[bool] = None
+    audio_norm_mode: Optional[str] = None
+    audio_norm_target_db: Optional[float] = None
+    color: Optional[str] = None
+    mastering: Optional[dict[str, Any]] = None
+
+
+class AudioLayerReorderRequest(BaseModel):
+    layer_id: str
+    direction: str
+
+
+class AudioClipAddRequest(BaseModel):
+    path: str
+    start_sec: float = 0.0
+    name: Optional[str] = None
+
+
+class AudioClipUpdateRequest(BaseModel):
+    start_sec: Optional[float] = None
+    trim_in_sec: Optional[float] = None
+    trim_out_sec: Optional[float] = None
+    fade_in_ms: Optional[float] = None
+    fade_out_ms: Optional[float] = None
+    name: Optional[str] = None
+    target_layer_id: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------
@@ -528,6 +576,15 @@ def _run_webview_dialog(window: Any, action: str, **kwargs: Any) -> Optional[str
                     "All files (*.*)",
                 ),
             )
+        elif action == "open_audio":
+            res = window.create_file_dialog(
+                open_type,
+                allow_multiple=False,
+                file_types=(
+                    "Audio files (*.mp3;*.wav;*.m4a;*.flac;*.ogg;*.aac;*.opus;*.mp4;*.mov;*.mkv;*.webm)",
+                    "All files (*.*)",
+                ),
+            )
         elif action == "open_project":
             res = window.create_file_dialog(
                 open_type,
@@ -574,6 +631,8 @@ def _run_macos_osascript_dialog(action: str, **kwargs: Any) -> str:
     """Open a native macOS Finder file dialog via osascript (main-thread safe)."""
     if action == "open_video":
         script = 'POSIX path of (choose file with prompt "Open Video or Audio File")'
+    elif action == "open_audio":
+        script = 'POSIX path of (choose file with prompt "Add Music or Sound Layer Audio")'
     elif action == "open_project":
         script = 'POSIX path of (choose file with prompt "Open CutKing Project")'
     elif action == "save_project":
@@ -626,6 +685,22 @@ def _run_linux_cli_dialog(action: str, **kwargs: Any) -> Optional[str]:
                 "--getopenfilename",
                 ".",
                 "Media files (*.mp4 *.mov *.mkv *.webm *.avi *.m4v *.wav *.mp3 *.m4a *.flac *.ogg)",
+            ]
+    elif action == "open_audio":
+        if zenity:
+            cmd = [
+                zenity,
+                "--file-selection",
+                "--title=Add Music or Sound Layer Audio",
+                "--file-filter=Audio files | *.mp3 *.wav *.m4a *.flac *.ogg *.aac *.opus *.mp4 *.mov *.mkv *.webm",
+                "--file-filter=All files | *",
+            ]
+        else:
+            cmd = [
+                str(kdialog),
+                "--getopenfilename",
+                ".",
+                "Audio files (*.mp3 *.wav *.m4a *.flac *.ogg *.aac *.opus *.mp4 *.mov *.mkv *.webm)",
             ]
     elif action == "open_project":
         if zenity:
@@ -739,6 +814,18 @@ def _run_tk_dialog(action: str, **kwargs: Any) -> str:
                         (
                             "Media files",
                             "*.mp4 *.mov *.mkv *.webm *.avi *.m4v *.wav *.mp3 *.m4a *.flac *.ogg",
+                        ),
+                        ("All files", "*.*"),
+                    ],
+                )
+            elif action == "open_audio":
+                path = filedialog.askopenfilename(
+                    parent=root,
+                    title="Add Music or Sound Layer Audio",
+                    filetypes=[
+                        (
+                            "Audio files",
+                            "*.mp3 *.wav *.m4a *.flac *.ogg *.aac *.opus *.mp4 *.mov *.mkv *.webm",
                         ),
                         ("All files", "*.*"),
                     ],
@@ -884,6 +971,96 @@ def _parse_range_header(range_header: str, file_size: int) -> tuple[int, int]:
     return start, end
 
 
+def _extract_and_cache_clip_audio(
+    state: AppState,
+    clip_id: str,
+    src_path: str,
+    duration_hint: float = 0.0,
+    num_bins: int = 600,
+) -> dict[str, Any]:
+    """Compute mini waveform peaks and peak dB for an extra audio layer clip."""
+    entry: dict[str, Any] = {
+        "peaks": [0.0] * num_bins,
+        "duration": float(duration_hint or 0.0),
+        "peak_db": None,
+    }
+    temp_dir = tempfile.mkdtemp(prefix="cutking_clip_")
+    wav_path = str(Path(temp_dir) / "clip_16k.wav")
+    try:
+        media.extract_audio_wav(src_path, wav_path, sample_rate=16000)
+        peaks_raw = media.compute_waveform_peaks(wav_path, num_bins=num_bins)
+        entry["peaks"] = _normalize_peaks_output(peaks_raw, num_bins)
+        try:
+            entry["peak_db"] = round(float(media.compute_peak_db(wav_path)), 2)
+        except Exception:
+            entry["peak_db"] = None
+    except Exception:
+        try:
+            peaks_raw = media.compute_waveform_peaks(src_path, num_bins=num_bins)
+            entry["peaks"] = _normalize_peaks_output(peaks_raw, num_bins)
+        except Exception:
+            pass
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+    with state.lock:
+        state.clip_media_map[clip_id] = src_path
+        state.clip_waveform_cache[clip_id] = entry
+    return entry
+
+
+def _stream_file_response(src_path: str, request: Request) -> Response:
+    file_size = os.path.getsize(src_path)
+    content_type = _guess_mime_type(src_path)
+    range_header = request.headers.get("range") or request.headers.get("Range")
+
+    if range_header:
+        try:
+            start, end = _parse_range_header(range_header, file_size)
+        except ValueError:
+            return Response(
+                status_code=416,
+                headers={
+                    "Content-Range": f"bytes */{file_size}",
+                    "Accept-Ranges": "bytes",
+                },
+            )
+        content_length = (end - start) + 1
+        headers = {
+            "Content-Range": f"bytes {start}-{end}/{file_size}",
+            "Accept-Ranges": "bytes",
+            "Content-Length": str(content_length),
+        }
+        if request.method == "HEAD":
+            return Response(
+                status_code=206,
+                media_type=content_type,
+                headers=headers,
+            )
+        return StreamingResponse(
+            _iter_file_range(src_path, start, end),
+            status_code=206,
+            media_type=content_type,
+            headers=headers,
+        )
+
+    headers = {
+        "Accept-Ranges": "bytes",
+        "Content-Length": str(file_size),
+    }
+    if request.method == "HEAD":
+        return Response(
+            status_code=200,
+            media_type=content_type,
+            headers=headers,
+        )
+    return StreamingResponse(
+        _iter_file_range(src_path, 0, max(0, file_size - 1)) if file_size > 0 else iter(()),
+        status_code=200,
+        media_type=content_type,
+        headers=headers,
+    )
+
+
 def _iter_file_range(path: str, start: int, end: int, chunk_size: int = 262144) -> Iterator[bytes]:
     remaining = (end - start) + 1
     with open(path, "rb") as fh:
@@ -955,6 +1132,14 @@ def create_app(
     def api_dialog_open_video() -> Response:
         try:
             path = _run_native_dialog("open_video")
+            return JSONResponse({"path": path})
+        except Exception as exc:
+            return JSONResponse({"path": "", "error": str(exc)}, status_code=503)
+
+    @app.post("/api/dialog/open-audio")
+    def api_dialog_open_audio() -> Response:
+        try:
+            path = _run_native_dialog("open_audio")
             return JSONResponse({"path": path})
         except Exception as exc:
             return JSONResponse({"path": "", "error": str(exc)}, status_code=503)
@@ -1043,6 +1228,17 @@ def create_app(
             )
         project.source_path = str(src.resolve())
         wf_entry = _extract_and_cache_audio(state, project, num_bins=1200)
+        for layer in project.audio_layers:
+            for clip in layer.clips:
+                cp = Path(clip.media_path)
+                if cp.is_file():
+                    resolved_cp = str(cp.resolve())
+                    clip.media_path = resolved_cp
+                    c_entry = _extract_and_cache_clip_audio(
+                        state, clip.id, resolved_cp, duration_hint=clip.duration_sec
+                    )
+                    if clip.peak_db is None and c_entry.get("peak_db") is not None:
+                        clip.peak_db = c_entry["peak_db"]
         with state.lock:
             state.project = project
             state.project_path = str(proj_path.resolve())
@@ -1058,57 +1254,7 @@ def create_app(
             src_path = state.media_map.get(project_id)
         if not src_path or not os.path.isfile(src_path):
             raise HTTPException(status_code=404, detail="Media not found for project.")
-
-        file_size = os.path.getsize(src_path)
-        content_type = _guess_mime_type(src_path)
-        range_header = request.headers.get("range") or request.headers.get("Range")
-
-        if range_header:
-            try:
-                start, end = _parse_range_header(range_header, file_size)
-            except ValueError:
-                return Response(
-                    status_code=416,
-                    headers={
-                        "Content-Range": f"bytes */{file_size}",
-                        "Accept-Ranges": "bytes",
-                    },
-                )
-            content_length = (end - start) + 1
-            headers = {
-                "Content-Range": f"bytes {start}-{end}/{file_size}",
-                "Accept-Ranges": "bytes",
-                "Content-Length": str(content_length),
-            }
-            if request.method == "HEAD":
-                return Response(
-                    status_code=206,
-                    media_type=content_type,
-                    headers=headers,
-                )
-            return StreamingResponse(
-                _iter_file_range(src_path, start, end),
-                status_code=206,
-                media_type=content_type,
-                headers=headers,
-            )
-
-        headers = {
-            "Accept-Ranges": "bytes",
-            "Content-Length": str(file_size),
-        }
-        if request.method == "HEAD":
-            return Response(
-                status_code=200,
-                media_type=content_type,
-                headers=headers,
-            )
-        return StreamingResponse(
-            _iter_file_range(src_path, 0, max(0, file_size - 1)) if file_size > 0 else iter(()),
-            status_code=200,
-            media_type=content_type,
-            headers=headers,
-        )
+        return _stream_file_response(src_path, request)
 
     # --- Waveform ---
 
@@ -1758,6 +1904,157 @@ def create_app(
             project = _require_project(state)
             editor.redo(project)
             return _serialize_project_payload(state, project)
+
+    # --- Mastering Presets & Multi-Track Independent Audio Layers ---
+
+    @app.get("/api/mastering/presets")
+    def api_mastering_presets() -> dict[str, Any]:
+        return {"presets": mastering.list_mastering_presets()}
+
+    @app.post("/api/audio-layers")
+    def api_audio_layers_create(body: Optional[AudioLayerCreateRequest] = None) -> dict[str, Any]:
+        with state.lock:
+            project = _require_project(state)
+            layer = editor.add_audio_layer(
+                project,
+                name=body.name if body else None,
+                color=body.color if body else None,
+            )
+            payload = _serialize_project_payload(state, project)
+            payload["created_layer_id"] = layer.id
+            return payload
+
+    @app.post("/api/audio-layers/reorder")
+    def api_audio_layers_reorder(body: AudioLayerReorderRequest) -> dict[str, Any]:
+        with state.lock:
+            project = _require_project(state)
+            editor.reorder_audio_layer(project, body.layer_id, body.direction)
+            return _serialize_project_payload(state, project)
+
+    @app.patch("/api/audio-layers/{layer_id}")
+    def api_audio_layers_update(layer_id: str, body: AudioLayerUpdateRequest) -> dict[str, Any]:
+        patch = body.model_dump(exclude_none=True)
+        with state.lock:
+            project = _require_project(state)
+            if not editor.update_audio_layer(project, layer_id, patch):
+                raise HTTPException(status_code=404, detail=f"Audio layer not found: {layer_id}")
+            return _serialize_project_payload(state, project)
+
+    @app.delete("/api/audio-layers/{layer_id}")
+    def api_audio_layers_delete(layer_id: str) -> dict[str, Any]:
+        if layer_id == "main":
+            raise HTTPException(status_code=400, detail="Main dialogue layer A1 cannot be deleted.")
+        with state.lock:
+            project = _require_project(state)
+            removed = editor.delete_audio_layer(project, layer_id)
+            if removed is None:
+                raise HTTPException(status_code=404, detail=f"Audio layer not found: {layer_id}")
+            for clip in removed.clips:
+                state.clip_media_map.pop(clip.id, None)
+                state.clip_waveform_cache.pop(clip.id, None)
+            return _serialize_project_payload(state, project)
+
+    @app.post("/api/audio-layers/{layer_id}/clips")
+    def api_audio_clips_add(layer_id: str, body: AudioClipAddRequest) -> dict[str, Any]:
+        clip_path = Path(body.path).expanduser()
+        if not clip_path.is_file():
+            raise HTTPException(status_code=404, detail=f"Audio file not found: {body.path}")
+        resolved = str(clip_path.resolve())
+        try:
+            info = media.probe_media(resolved)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Failed to probe audio: {exc}") from exc
+        if not info.has_audio:
+            raise HTTPException(status_code=400, detail="Selected file has no audio stream.")
+
+        clip_id = f"clip_{uuid.uuid4().hex[:8]}"
+        wf_entry = _extract_and_cache_clip_audio(
+            state, clip_id, resolved, duration_hint=info.duration, num_bins=600
+        )
+        clip = AudioClip(
+            id=clip_id,
+            media_path=resolved,
+            name=(body.name.strip() if body.name else "") or clip_path.name,
+            start_sec=max(0.0, float(body.start_sec or 0.0)),
+            duration_sec=float(info.duration or 0.0),
+            trim_in_sec=0.0,
+            trim_out_sec=float(info.duration or 0.0),
+            peak_db=wf_entry.get("peak_db"),
+        )
+        with state.lock:
+            project = _require_project(state)
+            added = editor.add_audio_clip(project, layer_id, clip)
+            if added is None:
+                state.clip_media_map.pop(clip_id, None)
+                state.clip_waveform_cache.pop(clip_id, None)
+                raise HTTPException(status_code=404, detail=f"Audio layer not found: {layer_id}")
+            payload = _serialize_project_payload(state, project)
+            payload["added_clip_id"] = added.id
+            payload["added_clip_peaks"] = wf_entry.get("peaks") or []
+            return payload
+
+    @app.patch("/api/audio-layers/{layer_id}/clips/{clip_id}")
+    def api_audio_clips_update(
+        layer_id: str, clip_id: str, body: AudioClipUpdateRequest
+    ) -> dict[str, Any]:
+        patch = body.model_dump(exclude_none=True)
+        with state.lock:
+            project = _require_project(state)
+            updated = editor.update_audio_clip(project, layer_id, clip_id, patch)
+            if updated is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Audio clip not found: {clip_id} on layer {layer_id}",
+                )
+            return _serialize_project_payload(state, project)
+
+    @app.delete("/api/audio-layers/{layer_id}/clips/{clip_id}")
+    def api_audio_clips_delete(layer_id: str, clip_id: str) -> dict[str, Any]:
+        with state.lock:
+            project = _require_project(state)
+            removed = editor.delete_audio_clip(project, layer_id, clip_id)
+            if removed is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Audio clip not found: {clip_id} on layer {layer_id}",
+                )
+            state.clip_media_map.pop(clip_id, None)
+            state.clip_waveform_cache.pop(clip_id, None)
+            return _serialize_project_payload(state, project)
+
+    @app.get("/api/audio-clips/{clip_id}/waveform")
+    def api_audio_clip_waveform(clip_id: str) -> dict[str, Any]:
+        with state.lock:
+            entry = state.clip_waveform_cache.get(clip_id)
+            if entry is None:
+                src_path = state.clip_media_map.get(clip_id)
+            else:
+                src_path = None
+        if entry is None and src_path and os.path.isfile(src_path):
+            entry = _extract_and_cache_clip_audio(state, clip_id, src_path)
+        if entry is None:
+            raise HTTPException(status_code=404, detail=f"Clip waveform not found: {clip_id}")
+        return {
+            "clip_id": clip_id,
+            "duration": float(entry.get("duration") or 0.0),
+            "peak_db": entry.get("peak_db"),
+            "peaks": entry.get("peaks") or [],
+        }
+
+    @app.api_route("/api/audio-clips/{clip_id}/media", methods=["GET", "HEAD"])
+    def api_audio_clip_media(clip_id: str, request: Request) -> Response:
+        with state.lock:
+            src_path = state.clip_media_map.get(clip_id)
+            if not src_path and state.project is not None:
+                for layer in state.project.audio_layers:
+                    for clip in layer.clips:
+                        if clip.id == clip_id and clip.media_path:
+                            src_path = clip.media_path
+                            state.clip_media_map[clip_id] = src_path
+                            break
+        if not src_path or not os.path.isfile(src_path):
+            raise HTTPException(status_code=404, detail=f"Clip media not found: {clip_id}")
+        return _stream_file_response(src_path, request)
 
     # --- Profiles ---
 

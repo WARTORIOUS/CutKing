@@ -1030,7 +1030,7 @@ def test_ui_zero_jump_and_visual_qa() -> None:
                 health = _http_json(f"{base_url}/api/health", timeout=2.0)
                 if health.get("status") == "ok":
                     expected_default_model = health.get("default_model")
-                    assert health.get("version") == "2.5.0"
+                    assert health.get("version") == "2.9.0"
                     assert expected_default_model in {"tiny.en", "base.en", "small.en", "tiny", "base", "small", "medium", "large-v3-turbo"}
                     break
             except Exception:

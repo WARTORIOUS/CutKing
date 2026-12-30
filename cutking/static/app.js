@@ -63,6 +63,13 @@
     // Waveform range selection
     waveRange: null, // { start, end }
 
+    // Multi-track independent audio layers
+    selectedLayerId: null, // id of selected extra audio layer for Up/Down reorder
+    clipPeaksCache: new Map(), // clipId -> float[]
+    clipPeaksLoading: new Set(),
+    gainTargetLayerId: "main", // "main" | layer.id
+    userTimelineHeight: null,
+
     // Search
     searchQuery: "",
     searchMatches: [], // [wordId]
@@ -89,6 +96,7 @@
   let player = null;
   let waveform = null;
   let bees = null;
+  let masteringModal = null;
 
   // ---------------- Helpers ----------------
   function fmtTime(sec) {
@@ -546,6 +554,7 @@
     $("btn-step-fwd").disabled = !hasProject;
     $("btn-mark-in").disabled = !hasProject;
     $("btn-mark-out").disabled = !hasProject;
+    if ($("btn-layer-add")) $("btn-layer-add").disabled = !hasProject;
     $("btn-prev-cut").disabled = !hasProject;
     $("btn-next-cut").disabled = !hasProject;
     $("btn-undo").disabled = !(project && project.can_undo);
@@ -636,19 +645,25 @@
     player.setActiveCuts(activeIntervals);
     player.setActiveBeeps(activeBeeps);
     player.setBeepConfig({
-      freqHz: Number(s.beep_frequency_hz || 1000),
+      freqHz: s.beep_frequency_hz != null ? Number(s.beep_frequency_hz) : 1000,
       volumeDb: Number(s.beep_volume_db != null ? s.beep_volume_db : -6.0),
       attackMs: Number(s.beep_attack_ms != null ? s.beep_attack_ms : 5.0),
       releaseMs: Number(s.beep_release_ms != null ? s.beep_release_ms : 15.0)
     });
     player.setFadeMs(fadeMs);
     player.setAudioGain(s.audio_norm_mode || "off", s.audio_norm_target_db || 0.0, peakDb);
+    player.setAudioLayers(project.audio_layers || [], {
+      muted: Boolean(project.main_audio_muted),
+      solo: Boolean(project.main_audio_solo),
+      mastering: project.main_mastering || null
+    });
 
     if (project.profanity_stats) {
       updateProfanityStatusUI(project.profanity_stats);
     }
 
     waveform.setCuts(project.proposed_cuts || [], editableApplied, activeIntervals, fadeMs, getAdvisoryWordSpans(project));
+    renderMultiTrackUI();
 
     if (s.use_gpu !== undefined) {
       state.useGpuLocal = Boolean(s.use_gpu);
@@ -1656,7 +1671,7 @@
     $("btn-prof-mode-beep").classList.toggle("active", pmode === "beep");
     $("btn-prof-mode-cut").classList.toggle("active", pmode === "cut");
     if ($("sel-beep-freq")) {
-      $("sel-beep-freq").value = String(Number(s.beep_frequency_hz || 1000));
+      $("sel-beep-freq").value = String(s.beep_frequency_hz != null ? Number(s.beep_frequency_hz) : 1000);
     }
     $("chk-filler-require-pause").checked = s.filler_require_pause !== false;
 
@@ -1695,7 +1710,7 @@
       cut_unnecessary: $("chk-cut-unnecessary").checked,
       cut_profanity: $("chk-cut-profanity").checked,
       profanity_mode: $("btn-prof-mode-cut").classList.contains("active") ? "cut" : "beep",
-      beep_frequency_hz: Number($("sel-beep-freq").value || 1000),
+      beep_frequency_hz: $("sel-beep-freq").value !== "" ? Number($("sel-beep-freq").value) : 1000,
       filler_require_pause: $("chk-filler-require-pause").checked,
       filler_min_pause_sec: Number($("sl-filler-min-pause").value),
       filler_words: fillers,
@@ -2107,19 +2122,43 @@
     }
   }
 
-  // ---------------- Audio Gain Modal (Premiere-Style) ----------------
-  function openAudioGainModal() {
+  // ---------------- Audio Gain Modal (Premiere-Style, Per-Layer!) ----------------
+  function findLayerById(layerId) {
+    if (!state.project) return null;
+    if (layerId === "main") return null;
+    return (state.project.audio_layers || []).find(l => l.id === layerId) || null;
+  }
+
+  function openAudioGainModal(targetLayerId) {
     closeTopPopovers();
     hideWordPopover();
+    const lid = (typeof targetLayerId === "string" && targetLayerId) ? targetLayerId : "main";
+    state.gainTargetLayerId = lid;
+    const isMain = lid === "main";
+    const layer = isMain ? null : findLayerById(lid);
+    const layerIdx = layer && state.project ? (state.project.audio_layers || []).indexOf(layer) : -1;
+    const titleEl = $("audio-gain-title");
+    if (titleEl) {
+      titleEl.textContent = isMain
+        ? "Audio Gain — A1 (Main)"
+        : ("Audio Gain — A" + (layerIdx + 2) + " (" + layer.name + ")");
+    }
+
     const s = (state.project && state.project.settings) || {};
-    const peakDb = state.project && state.project.media && state.project.media.peak_db != null
-      ? Number(state.project.media.peak_db)
-      : null;
+    const mode = isMain ? (s.audio_norm_mode || "off") : ((layer && layer.audio_norm_mode) || "off");
+    const targetDb = Number(
+      isMain
+        ? (s.audio_norm_target_db != null ? s.audio_norm_target_db : 0.0)
+        : (layer && layer.audio_norm_target_db != null ? layer.audio_norm_target_db : 0.0)
+    );
+    const peakDb = isMain
+      ? (state.project && state.project.media && state.project.media.peak_db != null ? Number(state.project.media.peak_db) : null)
+      : (layer && layer.peak_db != null ? Number(layer.peak_db) : null);
 
-    $("gain-peak-readout").textContent = peakDb !== null ? (peakDb.toFixed(1) + " dB") : "Open a video to measure";
+    $("gain-peak-readout").textContent = peakDb !== null
+      ? (peakDb.toFixed(1) + " dB")
+      : (isMain ? "Open a video to measure" : "Add audio clip to measure");
 
-    const mode = s.audio_norm_mode || "off";
-    const targetDb = Number(s.audio_norm_target_db != null ? s.audio_norm_target_db : 0.0);
     document.querySelectorAll('input[name="gain-mode"]').forEach(r => {
       r.checked = r.value === mode;
     });
@@ -2135,6 +2174,7 @@
   }
 
   async function saveAudioGainModal() {
+    const lid = state.gainTargetLayerId || "main";
     const selected = document.querySelector('input[name="gain-mode"]:checked');
     const mode = selected ? selected.value : "off";
     let targetDb = 0.0;
@@ -2146,19 +2186,23 @@
       targetDb = Number($("gain-input-peaks").value) || 0.0;
     }
 
-    const peakDb = state.project && state.project.media && state.project.media.peak_db != null
-      ? Number(state.project.media.peak_db)
-      : null;
-    player.setAudioGain(mode, targetDb, peakDb);
+    if (lid === "main") {
+      const peakDb = state.project && state.project.media && state.project.media.peak_db != null
+        ? Number(state.project.media.peak_db)
+        : null;
+      player.setAudioGain(mode, targetDb, peakDb);
+    } else {
+      player.setLiveLayerGain(lid, mode, targetDb);
+    }
 
     if (state.project) {
       try {
-        const updated = await api("/api/settings", {
-          method: "POST",
+        const updated = await api("/api/audio-layers/" + encodeURIComponent(lid), {
+          method: "PATCH",
           body: { audio_norm_mode: mode, audio_norm_target_db: targetDb }
         });
-        applyProject(updated, { skipSettingsUI: true });
-        showToast("Audio Gain: " + formatGainLabel(mode, targetDb));
+        applyProject(updated, { skipSettingsUI: lid !== "main" });
+        showToast("Audio Gain (" + (lid === "main" ? "A1" : "layer") + "): " + formatGainLabel(mode, targetDb));
       } catch (err) {
         showToast(err.message, true);
       }
@@ -2166,6 +2210,463 @@
       showToast("Open a video to save Audio Gain", true);
     }
     closeAudioGainModal();
+  }
+
+  // ---------------- Multi-Track Independent Audio Layers UI ----------------
+  function syncTimelineHeight() {
+    const root = document.documentElement;
+    if (state.userTimelineHeight !== null) {
+      root.style.setProperty("--timeline-height", state.userTimelineHeight + "px");
+      return;
+    }
+    const extraCount = (state.project && state.project.audio_layers) ? state.project.audio_layers.length : 0;
+    const h = extraCount === 0 ? 214 : Math.min(324, 214 + Math.min(extraCount, 2) * 53);
+    root.style.setProperty("--timeline-height", h + "px");
+  }
+
+  function openMasteringForLayer(layerId) {
+    if (!state.project || !masteringModal) return;
+    closeTopPopovers();
+    hideWordPopover();
+    if (layerId === "main") {
+      masteringModal.open("main", "A1 (Main)", state.project.main_mastering || {});
+      return;
+    }
+    const layer = findLayerById(layerId);
+    if (!layer) return;
+    const idx = (state.project.audio_layers || []).indexOf(layer);
+    masteringModal.open(layer.id, "A" + (idx + 2) + " (" + layer.name + ")", layer.mastering || {});
+  }
+
+  async function addNewAudioLayer() {
+    if (!state.project) return;
+    try {
+      const res = await api("/api/audio-layers", { method: "POST", body: {} });
+      if (res.created_layer_id) state.selectedLayerId = res.created_layer_id;
+      applyProject(res, { skipSettingsUI: true });
+      showToast("Added independent audio layer");
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function reorderSelectedLayer(direction) {
+    if (!state.project || !state.selectedLayerId) return;
+    try {
+      const proj = await api("/api/audio-layers/reorder", {
+        method: "POST",
+        body: { layer_id: state.selectedLayerId, direction }
+      });
+      applyProject(proj, { skipSettingsUI: true });
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function toggleLayerFlag(layerId, field, nextVal) {
+    if (!state.project) return;
+    try {
+      const proj = await api("/api/audio-layers/" + encodeURIComponent(layerId), {
+        method: "PATCH",
+        body: { [field]: Boolean(nextVal) }
+      });
+      applyProject(proj, { skipSettingsUI: true });
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function deleteAudioLayerById(layerId) {
+    if (!state.project || layerId === "main") return;
+    try {
+      const proj = await api("/api/audio-layers/" + encodeURIComponent(layerId), { method: "DELETE" });
+      if (state.selectedLayerId === layerId) {
+        state.selectedLayerId = (proj.audio_layers && proj.audio_layers[0]) ? proj.audio_layers[0].id : null;
+      }
+      applyProject(proj, { skipSettingsUI: true });
+      showToast("Removed audio layer");
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function pickAndAddAudioClip(layerId) {
+    if (!state.project) return;
+    let filePath = "";
+    try {
+      const res = await api("/api/dialog/open-audio", { method: "POST" });
+      filePath = res && res.path ? String(res.path) : "";
+    } catch (_) {
+      filePath = window.prompt("Enter full path to an audio or video file (MP3, WAV, M4A, FLAC, OGG, MP4):") || "";
+    }
+    if (!filePath.trim()) return;
+    try {
+      const startSec = player && Number.isFinite(player.sourceToEditedTime(state.playheadTime))
+        ? Number(player.sourceToEditedTime(state.playheadTime).toFixed(2))
+        : 0.0;
+      const proj = await api("/api/audio-layers/" + encodeURIComponent(layerId) + "/clips", {
+        method: "POST",
+        body: { path: filePath.trim(), start_sec: startSec }
+      });
+      if (proj.added_clip_id && Array.isArray(proj.added_clip_peaks)) {
+        state.clipPeaksCache.set(proj.added_clip_id, proj.added_clip_peaks);
+      }
+      applyProject(proj, { skipSettingsUI: true });
+      showToast("Added audio clip to layer");
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function ensureClipPeaks(clipId) {
+    if (state.clipPeaksCache.has(clipId) || state.clipPeaksLoading.has(clipId)) return;
+    state.clipPeaksLoading.add(clipId);
+    try {
+      const data = await api("/api/audio-clips/" + encodeURIComponent(clipId) + "/waveform");
+      if (Array.isArray(data.peaks)) {
+        state.clipPeaksCache.set(clipId, data.peaks);
+        drawExtraTrackWaveforms();
+      }
+    } catch (_) {
+    } finally {
+      state.clipPeaksLoading.delete(clipId);
+    }
+  }
+
+  function drawClipMiniWaveform(canvas, clip, color) {
+    const peaks = state.clipPeaksCache.get(clip.id);
+    if (!peaks || !peaks.length) return;
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(8, Math.floor(rect.width));
+    const h = Math.max(12, Math.floor(rect.height));
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    const dur = Math.max(0.01, Number(clip.duration_sec) || 1);
+    const tIn = Math.max(0, Number(clip.trim_in_sec) || 0);
+    const tOut = Number(clip.trim_out_sec) > tIn ? Number(clip.trim_out_sec) : dur;
+    const i0 = Math.max(0, Math.floor((tIn / dur) * peaks.length));
+    const i1 = Math.max(i0 + 1, Math.min(peaks.length, Math.ceil((tOut / dur) * peaks.length)));
+    const sliceLen = i1 - i0;
+
+    ctx.fillStyle = color;
+    ctx.globalAlpha = 0.42;
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    for (let x = 0; x <= w; x += 2) {
+      const pIdx = Math.min(peaks.length - 1, i0 + Math.floor((x / Math.max(1, w)) * sliceLen));
+      const amp = Math.pow(Math.max(0, Math.min(1, Math.abs(peaks[pIdx] || 0))), 0.65);
+      ctx.lineTo(x, h - Math.max(2, amp * (h - 6)));
+    }
+    ctx.lineTo(w, h);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function drawExtraTrackWaveforms() {
+    const lanes = $("extra-tracks-lanes");
+    if (!lanes || !state.project) return;
+    const mapLayer = new Map((state.project.audio_layers || []).map(l => [l.id, l]));
+    lanes.querySelectorAll(".audio-clip-block").forEach(blk => {
+      const lid = blk.dataset.layerId;
+      const cid = blk.dataset.clipId;
+      const layer = mapLayer.get(lid);
+      const clip = layer && (layer.clips || []).find(c => c.id === cid);
+      const cvs = blk.querySelector("canvas");
+      if (layer && clip && cvs) {
+        drawClipMiniWaveform(cvs, clip, layer.color || "#0D9488");
+      }
+    });
+  }
+
+  function updateExtraLanesPlayhead() {
+    const lanes = $("extra-tracks-lanes");
+    if (!lanes || !waveform || waveform.duration <= 0) return;
+    const editedT = player ? player.sourceToEditedTime(state.playheadTime) : state.playheadTime;
+    const span = Math.max(0.01, waveform.viewEnd - waveform.viewStart);
+    const pct = ((editedT - waveform.viewStart) / span) * 100;
+    const visible = pct >= 0 && pct <= 100;
+    lanes.querySelectorAll(".extra-lane-playhead").forEach(ph => {
+      ph.style.display = visible ? "block" : "none";
+      ph.style.left = pct.toFixed(3) + "%";
+    });
+  }
+
+  function renderMultiTrackUI() {
+    const p = state.project;
+    const layers = (p && Array.isArray(p.audio_layers)) ? p.audio_layers : [];
+
+    // Main A1 header button states
+    const mainM = $("btn-main-mute");
+    const mainS = $("btn-main-solo");
+    const mainG = $("btn-main-gain");
+    const mainFX = $("btn-main-fx");
+    if (mainM) mainM.classList.toggle("is-muted", Boolean(p && p.main_audio_muted));
+    if (mainS) mainS.classList.toggle("is-solo", Boolean(p && p.main_audio_solo));
+    if (mainG) mainG.classList.toggle("is-active", Boolean(p && p.settings && p.settings.audio_norm_mode && p.settings.audio_norm_mode !== "off"));
+    if (mainFX) mainFX.classList.toggle("is-active", Boolean(p && p.main_mastering && p.main_mastering.enabled));
+
+    // Up/Down buttons
+    if (state.selectedLayerId && !layers.some(l => l.id === state.selectedLayerId)) {
+      state.selectedLayerId = layers.length ? layers[0].id : null;
+    } else if (!state.selectedLayerId && layers.length) {
+      state.selectedLayerId = layers[0].id;
+    }
+    const selIdx = layers.findIndex(l => l.id === state.selectedLayerId);
+    if ($("btn-layer-up")) $("btn-layer-up").disabled = selIdx <= 0;
+    if ($("btn-layer-down")) $("btn-layer-down").disabled = selIdx < 0 || selIdx >= layers.length - 1;
+
+    syncTimelineHeight();
+
+    const headersEl = $("extra-track-headers");
+    const lanesEl = $("extra-tracks-lanes");
+    if (!headersEl || !lanesEl) return;
+
+    headersEl.innerHTML = "";
+    lanesEl.innerHTML = "";
+
+    const viewStart = waveform ? waveform.viewStart : 0;
+    const viewSpan = waveform ? Math.max(0.01, waveform.viewEnd - waveform.viewStart) : 10;
+
+    layers.forEach((layer, idx) => {
+      const isSel = layer.id === state.selectedLayerId;
+      const trackLabel = "A" + (idx + 2);
+      const gainActive = layer.audio_norm_mode && layer.audio_norm_mode !== "off";
+      const fxActive = Boolean(layer.mastering && layer.mastering.enabled);
+
+      // Left header
+      const hdr = document.createElement("div");
+      hdr.className = "track-header track-extra" + (isSel ? " is-selected" : "");
+      hdr.dataset.layerId = layer.id;
+      hdr.addEventListener("click", evt => {
+        if (evt.target.closest("button")) return;
+        state.selectedLayerId = layer.id;
+        renderMultiTrackUI();
+      });
+
+      const topRow = document.createElement("div");
+      topRow.className = "track-header-top";
+      const badge = document.createElement("span");
+      badge.className = "track-badge";
+      badge.style.background = layer.color || "#0D9488";
+      badge.textContent = trackLabel;
+      const name = document.createElement("span");
+      name.className = "track-name";
+      name.textContent = layer.name;
+      name.title = layer.name + " (double-click to rename)";
+      name.addEventListener("dblclick", async () => {
+        const next = window.prompt("Rename audio layer:", layer.name);
+        if (next && next.trim()) {
+          await toggleLayerFlag(layer.id, "name", next.trim());
+        }
+      });
+      const addBtn = document.createElement("button");
+      addBtn.className = "btn-trk-add-audio";
+      addBtn.type = "button";
+      addBtn.textContent = "+ Audio";
+      addBtn.title = "Add music or sound file to " + trackLabel;
+      addBtn.addEventListener("click", () => pickAndAddAudioClip(layer.id));
+      const delBtn = document.createElement("button");
+      delBtn.className = "btn-trk-del";
+      delBtn.type = "button";
+      delBtn.textContent = "✕";
+      delBtn.title = "Remove layer " + trackLabel;
+      delBtn.addEventListener("click", () => deleteAudioLayerById(layer.id));
+      topRow.append(badge, name, addBtn, delBtn);
+
+      const actRow = document.createElement("div");
+      actRow.className = "track-header-actions";
+      const mBtn = document.createElement("button");
+      mBtn.className = "btn-trk" + (layer.muted ? " is-muted" : "");
+      mBtn.type = "button";
+      mBtn.textContent = "M";
+      mBtn.title = "Mute " + trackLabel;
+      mBtn.addEventListener("click", () => toggleLayerFlag(layer.id, "muted", !layer.muted));
+      const sBtn = document.createElement("button");
+      sBtn.className = "btn-trk" + (layer.solo ? " is-solo" : "");
+      sBtn.type = "button";
+      sBtn.textContent = "S";
+      sBtn.title = "Solo " + trackLabel;
+      sBtn.addEventListener("click", () => toggleLayerFlag(layer.id, "solo", !layer.solo));
+      const gBtn = document.createElement("button");
+      gBtn.className = "btn-trk btn-trk-wide" + (gainActive ? " is-active" : "");
+      gBtn.type = "button";
+      gBtn.textContent = "Gain";
+      gBtn.title = "Audio Gain for " + trackLabel;
+      gBtn.addEventListener("click", () => openAudioGainModal(layer.id));
+      const fxBtn = document.createElement("button");
+      fxBtn.className = "btn-trk btn-trk-wide" + (fxActive ? " is-active" : "");
+      fxBtn.type = "button";
+      fxBtn.textContent = fxActive ? "FX•" : "FX";
+      fxBtn.title = "Audio Mastering for " + trackLabel + (fxActive && window.CutKingMastering ? " (" + window.CutKingMastering.getMasteringLabel(layer.mastering) + ")" : "");
+      fxBtn.addEventListener("click", () => openMasteringForLayer(layer.id));
+      actRow.append(mBtn, sBtn, gBtn, fxBtn);
+
+      hdr.append(topRow, actRow);
+      headersEl.appendChild(hdr);
+
+      // Right lane
+      const lane = document.createElement("div");
+      lane.className = "extra-lane" + (layer.muted ? " is-muted" : "") + (isSel ? " is-selected" : "");
+      lane.dataset.layerId = layer.id;
+
+      const clips = Array.isArray(layer.clips) ? layer.clips : [];
+      if (!clips.length) {
+        const emptyBtn = document.createElement("button");
+        emptyBtn.className = "extra-lane-empty-btn";
+        emptyBtn.type = "button";
+        emptyBtn.textContent = "+ Add music / sound track to " + trackLabel + " (stays uncut when A1 is edited)";
+        emptyBtn.addEventListener("click", () => pickAndAddAudioClip(layer.id));
+        lane.appendChild(emptyBtn);
+      } else {
+        clips.forEach(clip => {
+          ensureClipPeaks(clip.id);
+          const start = Number(clip.start_sec) || 0;
+          const trimIn = Math.max(0, Number(clip.trim_in_sec) || 0);
+          const durFull = Math.max(0.05, Number(clip.duration_sec) || 1);
+          const trimOut = Number(clip.trim_out_sec) > trimIn ? Number(clip.trim_out_sec) : durFull;
+          const effDur = Math.max(0.05, trimOut - trimIn);
+          const leftPct = ((start - viewStart) / viewSpan) * 100;
+          const widthPct = (effDur / viewSpan) * 100;
+
+          const blk = document.createElement("div");
+          blk.className = "audio-clip-block";
+          blk.dataset.layerId = layer.id;
+          blk.dataset.clipId = clip.id;
+          blk.style.borderColor = layer.color || "#0D9488";
+          blk.style.background = (layer.color || "#0D9488") + "28";
+          blk.style.left = leftPct.toFixed(3) + "%";
+          blk.style.width = Math.max(0.8, widthPct).toFixed(3) + "%";
+          blk.title = clip.name + " · Starts " + start.toFixed(2) + "s · Duration " + effDur.toFixed(2) + "s (drag to move, drag edges to trim)";
+
+          const cvs = document.createElement("canvas");
+          cvs.className = "audio-clip-canvas";
+          blk.appendChild(cvs);
+
+          const lbl = document.createElement("div");
+          lbl.className = "audio-clip-label";
+          const txt = document.createElement("span");
+          txt.textContent = clip.name + " · " + start.toFixed(1) + "s";
+          const rm = document.createElement("button");
+          rm.className = "audio-clip-del";
+          rm.type = "button";
+          rm.textContent = "✕";
+          rm.title = "Remove clip";
+          rm.addEventListener("pointerdown", evt => evt.stopPropagation());
+          rm.addEventListener("click", async evt => {
+            evt.stopPropagation();
+            try {
+              const proj = await api("/api/audio-layers/" + encodeURIComponent(layer.id) + "/clips/" + encodeURIComponent(clip.id), { method: "DELETE" });
+              applyProject(proj, { skipSettingsUI: true });
+              showToast("Removed clip");
+            } catch (err) {
+              showToast(err.message, true);
+            }
+          });
+          lbl.append(txt, rm);
+          blk.appendChild(lbl);
+
+          const hL = document.createElement("div");
+          hL.className = "clip-trim-handle clip-trim-left";
+          const hR = document.createElement("div");
+          hR.className = "clip-trim-handle clip-trim-right";
+          blk.append(hL, hR);
+
+          // Drag-to-move and edge-trim handler
+          blk.addEventListener("pointerdown", evt => {
+            if (evt.button !== 0 || evt.target.classList.contains("audio-clip-del")) return;
+            evt.stopPropagation();
+            state.selectedLayerId = layer.id;
+            const mode = evt.target.classList.contains("clip-trim-left")
+              ? "trim-left"
+              : (evt.target.classList.contains("clip-trim-right") ? "trim-right" : "move");
+            const laneRect = lane.getBoundingClientRect();
+            const startX = evt.clientX;
+            const origStart = start;
+            const origIn = trimIn;
+            const origOut = trimOut;
+            let curStart = origStart;
+            let curIn = origIn;
+            let curOut = origOut;
+            blk.classList.add("is-dragging");
+            blk.setPointerCapture(evt.pointerId);
+
+            const onMove = me => {
+              const dx = me.clientX - startX;
+              const dt = (dx / Math.max(1, laneRect.width)) * viewSpan;
+              if (mode === "move") {
+                curStart = Math.max(0, origStart + dt);
+                if (isSnapEnabled()) curStart = snapTimeIfEnabled(curStart);
+                blk.style.left = (((curStart - viewStart) / viewSpan) * 100).toFixed(3) + "%";
+                txt.textContent = clip.name + " · " + curStart.toFixed(1) + "s";
+              } else if (mode === "trim-left") {
+                const delta = Math.max(-origIn, Math.min(origOut - origIn - 0.1, dt));
+                curIn = origIn + delta;
+                curStart = Math.max(0, origStart + delta);
+                const newDur = Math.max(0.1, origOut - curIn);
+                blk.style.left = (((curStart - viewStart) / viewSpan) * 100).toFixed(3) + "%";
+                blk.style.width = Math.max(0.8, (newDur / viewSpan) * 100).toFixed(3) + "%";
+              } else {
+                curOut = Math.max(origIn + 0.1, Math.min(durFull, origOut + dt));
+                const newDur = Math.max(0.1, curOut - origIn);
+                blk.style.width = Math.max(0.8, (newDur / viewSpan) * 100).toFixed(3) + "%";
+              }
+            };
+            const onUp = async ue => {
+              blk.classList.remove("is-dragging");
+              blk.removeEventListener("pointermove", onMove);
+              blk.removeEventListener("pointerup", onUp);
+              blk.removeEventListener("pointercancel", onUp);
+              try { blk.releasePointerCapture(ue.pointerId); } catch (_) {}
+              const changed =
+                Math.abs(curStart - origStart) > 0.005 ||
+                Math.abs(curIn - origIn) > 0.005 ||
+                Math.abs(curOut - origOut) > 0.005;
+              if (changed) {
+                try {
+                  const proj = await api(
+                    "/api/audio-layers/" + encodeURIComponent(layer.id) + "/clips/" + encodeURIComponent(clip.id),
+                    {
+                      method: "PATCH",
+                      body: {
+                        start_sec: Number(curStart.toFixed(3)),
+                        trim_in_sec: Number(curIn.toFixed(3)),
+                        trim_out_sec: Number(curOut.toFixed(3))
+                      }
+                    }
+                  );
+                  applyProject(proj, { skipSettingsUI: true });
+                } catch (err) {
+                  showToast(err.message, true);
+                  renderMultiTrackUI();
+                }
+              }
+            };
+            blk.addEventListener("pointermove", onMove);
+            blk.addEventListener("pointerup", onUp);
+            blk.addEventListener("pointercancel", onUp);
+          });
+
+          lane.appendChild(blk);
+        });
+      }
+
+      const ph = document.createElement("div");
+      ph.className = "extra-lane-playhead";
+      lane.appendChild(ph);
+      lanesEl.appendChild(lane);
+    });
+
+    requestAnimationFrame(() => {
+      drawExtraTrackWaveforms();
+      updateExtraLanesPlayhead();
+    });
   }
 
   // ---------------- Transcription & Model Pre-Download ----------------
@@ -2987,6 +3488,7 @@
     state.playheadTime = t;
     $("playhead-clock").textContent = formatClockDisplay(t);
     waveform.setCurrentTime(t);
+    updateExtraLanesPlayhead();
     updateSelectionButtons();
 
     const active = findActiveWord(t);
@@ -3050,28 +3552,59 @@
     if (btnOut) btnOut.classList.toggle("has-mark", state.markOut !== null);
   }
 
+  function getAuthoritativePlayheadTime() {
+    if (state.isPlaying && player) {
+      return player.getCurrentTime();
+    }
+    if (waveform && Number.isFinite(waveform.currentTime)) {
+      return waveform.currentTime;
+    }
+    if (Number.isFinite(state.playheadTime)) {
+      return state.playheadTime;
+    }
+    return player ? player.getCurrentTime() : 0;
+  }
+
   function handleMarkIn() {
     if (!state.project) return;
-    const t = snapTimeIfEnabled(player.getCurrentTime());
+    if ($("btn-mark-in")) $("btn-mark-in").blur();
+    const t = snapTimeIfEnabled(getAuthoritativePlayheadTime());
     state.markIn = t;
-    if (state.markOut !== null && state.markOut <= t) {
+    if (state.markOut !== null && state.markOut <= t + 0.005) {
       state.markOut = null;
+      waveform.setMarks(state.markIn, null);
+      syncMarkButtons();
+      showToast("Mark In { " + formatClockDisplay(t) + " — move playhead and press } (O) for Mark Out");
+      return;
     }
     waveform.setMarks(state.markIn, state.markOut);
     syncMarkButtons();
-    showToast("Mark In { " + formatClockDisplay(t));
+    showToast(
+      state.markOut !== null
+        ? ("Range marked: " + formatClockDisplay(state.markIn) + " – " + formatClockDisplay(state.markOut))
+        : ("Mark In { " + formatClockDisplay(t) + " — set Mark Out } (O)")
+    );
   }
 
   function handleMarkOut() {
     if (!state.project) return;
-    const t = snapTimeIfEnabled(player.getCurrentTime());
+    if ($("btn-mark-out")) $("btn-mark-out").blur();
+    const t = snapTimeIfEnabled(getAuthoritativePlayheadTime());
     state.markOut = t;
-    if (state.markIn !== null && state.markIn >= t) {
+    if (state.markIn !== null && state.markIn >= t - 0.005) {
       state.markIn = null;
+      waveform.setMarks(null, state.markOut);
+      syncMarkButtons();
+      showToast("Mark Out } " + formatClockDisplay(t) + " — move playhead and press { (I) for Mark In");
+      return;
     }
     waveform.setMarks(state.markIn, state.markOut);
     syncMarkButtons();
-    showToast("Mark Out } " + formatClockDisplay(t));
+    showToast(
+      state.markIn !== null
+        ? ("Range marked: " + formatClockDisplay(state.markIn) + " – " + formatClockDisplay(state.markOut))
+        : ("Mark Out } " + formatClockDisplay(t) + " — set Mark In { (I)")
+    );
   }
 
   // ---------------- Event Wiring ----------------
@@ -3083,7 +3616,7 @@
     $("btn-undo").addEventListener("click", doUndo);
     $("btn-redo").addEventListener("click", doRedo);
     $("btn-whisper-pop").addEventListener("click", () => toggleTopPopover("whisper-popover", $("btn-whisper-pop")));
-    $("btn-audio-gain").addEventListener("click", openAudioGainModal);
+    $("btn-audio-gain").addEventListener("click", () => openAudioGainModal("main"));
     $("btn-view-pop").addEventListener("click", () => toggleTopPopover("view-popover", $("btn-view-pop")));
     $("btn-bees-toggle").addEventListener("click", () => {
       if (!bees) return;
@@ -3186,7 +3719,7 @@
       scheduleSettingsSave({ profanity_mode: "cut" });
     });
     $("sel-beep-freq").addEventListener("change", evt => {
-      const hz = Number(evt.target.value || 1000);
+      const hz = evt.target.value !== "" ? Number(evt.target.value) : 1000;
       player.setBeepConfig({ freqHz: hz });
       scheduleSettingsSave({ beep_frequency_hz: hz });
     });
@@ -3357,6 +3890,63 @@
     $("btn-next-cut").addEventListener("click", () => jumpToCut(1));
     $("btn-mark-in").addEventListener("click", handleMarkIn);
     $("btn-mark-out").addEventListener("click", handleMarkOut);
+
+    // Multi-track rail & main A1 header controls
+    if ($("btn-layer-add")) $("btn-layer-add").addEventListener("click", addNewAudioLayer);
+    if ($("btn-layer-up")) $("btn-layer-up").addEventListener("click", () => reorderSelectedLayer("up"));
+    if ($("btn-layer-down")) $("btn-layer-down").addEventListener("click", () => reorderSelectedLayer("down"));
+    if ($("btn-main-mute")) $("btn-main-mute").addEventListener("click", () => toggleLayerFlag("main", "muted", !(state.project && state.project.main_audio_muted)));
+    if ($("btn-main-solo")) $("btn-main-solo").addEventListener("click", () => toggleLayerFlag("main", "solo", !(state.project && state.project.main_audio_solo)));
+    if ($("btn-main-gain")) $("btn-main-gain").addEventListener("click", () => openAudioGainModal("main"));
+    if ($("btn-main-fx")) $("btn-main-fx").addEventListener("click", () => openMasteringForLayer("main"));
+
+    // Keep left track headers and right track lanes vertically scroll-synced
+    const hdrScroll = $("extra-track-headers");
+    const laneScroll = $("extra-tracks-lanes");
+    if (hdrScroll && laneScroll) {
+      let syncingScroll = false;
+      laneScroll.addEventListener("scroll", () => {
+        if (syncingScroll) return;
+        syncingScroll = true;
+        hdrScroll.scrollTop = laneScroll.scrollTop;
+        syncingScroll = false;
+      }, { passive: true });
+      hdrScroll.addEventListener("scroll", () => {
+        if (syncingScroll) return;
+        syncingScroll = true;
+        laneScroll.scrollTop = hdrScroll.scrollTop;
+        syncingScroll = false;
+      }, { passive: true });
+    }
+
+    // Timeline top drag-resizer
+    const resizer = $("timeline-resizer");
+    if (resizer) {
+      resizer.addEventListener("pointerdown", evt => {
+        if (evt.button !== 0) return;
+        const startY = evt.clientY;
+        const dock = resizer.closest(".timeline-dock");
+        const startH = dock ? dock.getBoundingClientRect().height : 214;
+        resizer.setPointerCapture(evt.pointerId);
+        const onMove = me => {
+          const dy = startY - me.clientY;
+          const nextH = Math.max(180, Math.min(window.innerHeight - 260, Math.round(startH + dy)));
+          state.userTimelineHeight = nextH;
+          document.documentElement.style.setProperty("--timeline-height", nextH + "px");
+          if (waveform) waveform.resize();
+          drawExtraTrackWaveforms();
+        };
+        const onUp = ue => {
+          resizer.removeEventListener("pointermove", onMove);
+          resizer.removeEventListener("pointerup", onUp);
+          resizer.removeEventListener("pointercancel", onUp);
+          try { resizer.releasePointerCapture(ue.pointerId); } catch (_) {}
+        };
+        resizer.addEventListener("pointermove", onMove);
+        resizer.addEventListener("pointerup", onUp);
+        resizer.addEventListener("pointercancel", onUp);
+      });
+    }
     $("btn-snap-frames").addEventListener("click", () => {
       const next = !isSnapEnabled();
       window.CutKingThemes.updatePrefs({ snap_to_frames: next });
@@ -3559,6 +4149,7 @@
         closeTopPopovers();
         closeExportModal();
         closeAudioGainModal();
+        if (masteringModal) masteringModal.close();
         $("credits-modal-backdrop").hidden = true;
         return;
       }
@@ -3596,10 +4187,14 @@
       } else if (evt.key.toLowerCase() === "o" && !evt.ctrlKey && !evt.metaKey && !evt.altKey && state.project) {
         evt.preventDefault();
         handleMarkOut();
-      } else if ((evt.key === "Delete" || evt.key === "Backspace") && (state.selectedWordIds.size || state.selectedSilence)) {
+      } else if (evt.key.toLowerCase() === "x" && evt.altKey && state.project) {
+        evt.preventDefault();
+        waveform.clearSelection();
+        showToast("Cleared Mark In / Out");
+      } else if ((evt.key === "Delete" || evt.key === "Backspace") && (state.selectedWordIds.size || state.selectedSilence || (state.waveRange && state.waveRange.end > state.waveRange.start))) {
         evt.preventDefault();
         cutSelected();
-      } else if (evt.key.toLowerCase() === "r" && (state.selectedWordIds.size || state.selectedSilence)) {
+      } else if (evt.key.toLowerCase() === "r" && (state.selectedWordIds.size || state.selectedSilence || (state.waveRange && state.waveRange.end > state.waveRange.start) || (state.project && findActiveCutAtTime(state.playheadTime)))) {
         evt.preventDefault();
         restoreSelected();
       } else if (evt.key.toLowerCase() === "c" && state.selectedWordIds.size === 1) {
@@ -3651,10 +4246,14 @@
       },
       onDuration: dur => {
         if (waveform && waveform.duration <= 0 && dur > 0) {
-          waveform.setData(waveform.peaks, dur, {
-            projectId: state.project ? state.project.project_id : null,
-            fps: getProjectFps()
-          });
+          if (waveform.peaks && waveform.peaks.length > 0) {
+            waveform.setDurationOnly(dur);
+          } else {
+            waveform.setData(waveform.peaks, dur, {
+              projectId: state.project ? state.project.project_id : null,
+              fps: getProjectFps()
+            });
+          }
         }
       },
       onAudioMode: mode => {
@@ -3682,6 +4281,24 @@
       onViewChange: () => {
         const clock = $("playhead-clock");
         if (clock) clock.textContent = formatClockDisplay(state.playheadTime);
+        renderMultiTrackUI();
+      },
+      onMarksChange: marks => {
+        state.markIn = marks.inTime;
+        state.markOut = marks.outTime;
+        syncMarkButtons();
+        const pill = $("wave-range-pill");
+        const hasFullRange = marks.inTime !== null && marks.outTime !== null && marks.outTime > marks.inTime;
+        if (!hasFullRange && (marks.inTime !== null || marks.outTime !== null)) {
+          $("wave-range-label").textContent = marks.inTime !== null
+            ? ("In " + formatClockDisplay(marks.inTime) + " — set Out }")
+            : ("Out " + formatClockDisplay(marks.outTime) + " — set In {");
+          $("btn-wave-cut-range").disabled = true;
+          $("btn-wave-beep-range").disabled = true;
+          $("btn-wave-keep-range").disabled = true;
+          $("btn-wave-play-range").disabled = true;
+          pill.hidden = false;
+        }
       },
       onRangeSelect: range => {
         state.waveRange = range;
@@ -3693,10 +4310,20 @@
         }
         const pill = $("wave-range-pill");
         if (!range) {
-          pill.hidden = true;
+          if (state.markIn === null && state.markOut === null) {
+            pill.hidden = true;
+          }
+          $("btn-wave-cut-range").disabled = true;
+          $("btn-wave-beep-range").disabled = true;
+          $("btn-wave-keep-range").disabled = true;
+          $("btn-wave-play-range").disabled = true;
           updateSelectionButtons();
           return;
         }
+        $("btn-wave-cut-range").disabled = false;
+        $("btn-wave-beep-range").disabled = false;
+        $("btn-wave-keep-range").disabled = false;
+        $("btn-wave-play-range").disabled = false;
         $("wave-range-label").textContent = (range.end - range.start).toFixed(2) + "s";
         state.selectedWordIds.clear();
         state.selectedSilence = null;
@@ -3707,6 +4334,31 @@
       }
     });
 
+    if (window.CutKingMastering) {
+      window.CutKingMastering.loadPresetsFromApi();
+      masteringModal = new window.CutKingMastering.MasteringModal({
+        onLiveChange: (lid, cfg) => {
+          if (player) player.setLiveMastering(lid, cfg);
+        },
+        onCancel: (lid, origCfg) => {
+          if (player) player.setLiveMastering(lid, origCfg);
+        },
+        onSave: async (lid, finalCfg) => {
+          if (!state.project) return;
+          try {
+            const proj = await api("/api/audio-layers/" + encodeURIComponent(lid), {
+              method: "PATCH",
+              body: { mastering: finalCfg }
+            });
+            applyProject(proj, { skipSettingsUI: true });
+            showToast("Mastering saved (" + window.CutKingMastering.getMasteringLabel(finalCfg) + ")");
+          } catch (err) {
+            showToast(err.message, true);
+          }
+        }
+      });
+    }
+
     bees = new window.CutKingBees($("bees-canvas"), $("bees-badge"), {
       onStateChange: (running, manualActive) => {
         $("btn-bees-toggle").classList.toggle("active", manualActive);
@@ -3715,6 +4367,7 @@
     // Expose lightweight handles for QA verification
     window.CutKingBeesInstance = bees;
     window.CutKingWaveformInstance = waveform;
+    window.CutKingMasteringModal = masteringModal;
 
     buildViewPopover();
     window.CutKingThemes.onChange(prefs => {

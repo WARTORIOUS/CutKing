@@ -326,7 +326,7 @@ def test_v2_editing_and_health_endpoints(tmp_path: Path) -> None:
     rh = client.get("/api/health")
     assert rh.status_code == 200
     health = rh.json()
-    assert health.get("version") == "2.5.0"
+    assert health.get("version") == "2.9.0"
     assert "gpu" in health and health["gpu"]["cuda_available"] is True
     assert health.get("has_nvenc") is True
 
