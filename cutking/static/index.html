@@ -370,55 +370,253 @@
 
         <div class="vs-tab-body" data-vs-panel="titles" hidden>
           <div class="vs-title-presets">
-            <button class="vs-title-card" type="button" data-title-preset="lower_third">
+            <button class="vs-title-card" type="button" draggable="true" data-title-preset="lower_third">
               <span class="vs-title-preview vs-tp-lower">Lower Third</span>
               <span class="vs-title-desc">Clean speaker bar at bottom left</span>
             </button>
-            <button class="vs-title-card" type="button" data-title-preset="big_title">
+            <button class="vs-title-card" type="button" draggable="true" data-title-preset="big_title">
               <span class="vs-title-preview vs-tp-big">BIG TITLE</span>
               <span class="vs-title-desc">Bold centred headline card</span>
             </button>
-            <button class="vs-title-card" type="button" data-title-preset="callout_pill">
+            <button class="vs-title-card" type="button" draggable="true" data-title-preset="callout_pill">
               <span class="vs-title-preview vs-tp-callout">Key Point!</span>
               <span class="vs-title-desc">High-contrast rounded callout</span>
             </button>
-            <button class="vs-title-card" type="button" data-title-preset="subtle_tag">
+            <button class="vs-title-card" type="button" draggable="true" data-title-preset="subtle_tag">
               <span class="vs-title-preview vs-tp-tag">Chapter 1</span>
               <span class="vs-title-desc">Minimal corner badge</span>
             </button>
           </div>
         </div>
 
-        <div class="vs-tab-body" data-vs-panel="captions" hidden>
-          <label class="check-row vs-cap-toggle">
-            <input id="chk-vs-cap-enabled" type="checkbox">
-            <span><strong>Burn Kinetic Captions onto Video</strong></span>
-          </label>
-          <p class="vs-panel-hint" style="margin-top:0;">Highlights each spoken word in warm gold inside both the preview monitor and exported video.</p>
-          <div class="vs-form-grid">
-            <div class="slider-row">
-              <div class="slider-head"><label for="sl-vs-cap-size">Font Size</label><span id="val-vs-cap-size" class="slider-val">42 px</span></div>
-              <input id="sl-vs-cap-size" type="range" min="18" max="96" step="2" value="42">
-            </div>
-            <div class="vs-color-row">
-              <label for="inp-vs-cap-color">Text</label>
-              <input id="inp-vs-cap-color" type="color" value="#FFFFFF">
-              <label for="inp-vs-cap-bg">Pill</label>
-              <input id="inp-vs-cap-bg" type="color" value="#111118">
-            </div>
-            <div class="slider-row">
-              <div class="slider-head"><label for="sl-vs-cap-bg-op">Pill Opacity</label><span id="val-vs-cap-bg-op" class="slider-val">72%</span></div>
-              <input id="sl-vs-cap-bg-op" type="range" min="0" max="100" step="2" value="72">
-            </div>
-            <div class="slider-row">
-              <div class="slider-head"><label for="sl-vs-cap-y">Vertical Pos</label><span id="val-vs-cap-y" class="slider-val">86%</span></div>
-              <input id="sl-vs-cap-y" type="range" min="10" max="95" step="1" value="86">
-            </div>
-            <div class="slider-row">
-              <div class="slider-head"><label for="sl-vs-cap-words">Words per Cue</label><span id="val-vs-cap-words" class="slider-val">6</span></div>
-              <input id="sl-vs-cap-words" type="range" min="2" max="14" step="1" value="6">
+        <div class="vs-tab-body vs-cap-panel" data-vs-panel="captions" hidden>
+          <!-- Top Bar: Burn Toggle + Mode Segmented Toggle + Reset -->
+          <div class="vs-cap-topbar">
+            <label class="vs-cap-enable-label" title="Show &amp; burn captions onto the exported video">
+              <input id="chk-vs-cap-enabled" type="checkbox">
+              <span><strong>Burn Captions</strong></span>
+            </label>
+            <button id="btn-vs-cap-reset" class="btn btn-xs btn-ghost" type="button" title="Reset caption styling to default Hormozi look">Reset</button>
+          </div>
+
+          <div class="vs-cap-mode-row">
+            <div class="vs-cap-seg" role="group" aria-label="Caption mode">
+              <button class="vs-cap-seg-btn is-active" type="button" data-cap-mode="phrases">Phrases</button>
+              <button class="vs-cap-seg-btn" type="button" data-cap-mode="one_word">One Word</button>
             </div>
           </div>
+
+          <!-- Look Gallery (Always visible at top) -->
+          <div class="vs-cap-section-head">
+            <span class="vs-sec-title">Look Gallery</span>
+            <span id="vs-cap-preset-label" class="vs-cap-cur-preset">Hormozi</span>
+          </div>
+          <div id="vs-cap-presets-grid" class="vs-cap-presets" role="radiogroup" aria-label="Caption style presets"></div>
+
+          <!-- Collapsible Studio Accordions -->
+          <details class="vs-cap-acc" open>
+            <summary>Font &amp; Size</summary>
+            <div class="vs-cap-acc-body">
+              <div class="vs-cap-field">
+                <label class="vs-mini-lbl" for="sel-vs-cap-font">Font</label>
+                <select id="sel-vs-cap-font" class="select-input select-xs vs-cap-font-select" aria-label="Caption font"></select>
+              </div>
+              <div class="slider-row">
+                <div class="slider-head">
+                  <label for="sl-vs-cap-size">Size</label>
+                  <span id="val-vs-cap-size" class="slider-val">52 px</span>
+                </div>
+                <div class="vs-cap-step-row">
+                  <button id="btn-vs-cap-size-dec" class="btn btn-xs btn-icon" type="button" title="Decrease font size" aria-label="Decrease font size">−</button>
+                  <input id="sl-vs-cap-size" type="range" min="18" max="96" step="2" value="52">
+                  <button id="btn-vs-cap-size-inc" class="btn btn-xs btn-icon" type="button" title="Increase font size" aria-label="Increase font size">+</button>
+                </div>
+              </div>
+              <div class="vs-cap-toggle-line">
+                <label class="check-row vs-cap-compact-check">
+                  <input id="chk-vs-cap-upper" type="checkbox">
+                  <span>UPPERCASE</span>
+                </label>
+              </div>
+              <div id="vs-cap-words-wrap" class="slider-row">
+                <div class="slider-head">
+                  <label for="sl-vs-cap-words">Words per Cue</label>
+                  <span id="val-vs-cap-words" class="slider-val">5</span>
+                </div>
+                <input id="sl-vs-cap-words" type="range" min="1" max="14" step="1" value="5">
+              </div>
+            </div>
+          </details>
+
+          <details class="vs-cap-acc" open>
+            <summary>Colours &amp; Spoken Word</summary>
+            <div class="vs-cap-acc-body">
+              <div class="vs-cap-field">
+                <div class="vs-cap-field-head">
+                  <label class="vs-mini-lbl" for="inp-vs-cap-color">Text</label>
+                  <input id="inp-vs-cap-color" class="vs-cap-color-inp" type="color" value="#FFFFFF">
+                </div>
+                <div id="vs-cap-text-swatches" class="vs-cap-swatches" data-swatch-target="color"></div>
+              </div>
+              <div class="vs-cap-field">
+                <span class="vs-mini-lbl">Spoken Word Highlight</span>
+                <div class="vs-cap-seg" role="group" aria-label="Spoken word highlight mode">
+                  <button class="vs-cap-seg-btn is-active" type="button" data-cap-highlight="colour">Colour</button>
+                  <button class="vs-cap-seg-btn" type="button" data-cap-highlight="pill">Pill</button>
+                  <button class="vs-cap-seg-btn" type="button" data-cap-highlight="none">None</button>
+                </div>
+              </div>
+              <div id="vs-cap-active-color-wrap" class="vs-cap-field">
+                <div class="vs-cap-field-head">
+                  <label class="vs-mini-lbl" for="inp-vs-cap-active-color">Active Word</label>
+                  <input id="inp-vs-cap-active-color" class="vs-cap-color-inp" type="color" value="#22C55E">
+                </div>
+                <div id="vs-cap-active-swatches" class="vs-cap-swatches" data-swatch-target="active_color"></div>
+              </div>
+              <div id="vs-cap-active-bg-wrap" class="vs-cap-field" hidden>
+                <div class="vs-cap-field-head">
+                  <label class="vs-mini-lbl" for="inp-vs-cap-active-bg">Active Pill BG</label>
+                  <input id="inp-vs-cap-active-bg" class="vs-cap-color-inp" type="color" value="#7C3AED">
+                </div>
+                <div id="vs-cap-active-bg-swatches" class="vs-cap-swatches" data-swatch-target="active_bg_color"></div>
+              </div>
+            </div>
+          </details>
+
+          <details class="vs-cap-acc">
+            <summary>Word Animation</summary>
+            <div class="vs-cap-acc-body">
+              <div id="vs-cap-motion-grid" class="vs-cap-motion-grid" role="group" aria-label="Word animation motion">
+                <button class="vs-cap-motion-btn" type="button" data-cap-motion="none">None</button>
+                <button class="vs-cap-motion-btn" type="button" data-cap-motion="fade">Fade In</button>
+                <button class="vs-cap-motion-btn" type="button" data-cap-motion="slide_up">Slide Up</button>
+                <button class="vs-cap-motion-btn is-active" type="button" data-cap-motion="pop">Pop</button>
+                <button class="vs-cap-motion-btn" type="button" data-cap-motion="zoom_in">Zoom In</button>
+                <button class="vs-cap-motion-btn" type="button" data-cap-motion="blur_rise">Blur Rise</button>
+                <button class="vs-cap-motion-btn" type="button" data-cap-motion="blur_grow">Blur Grow</button>
+              </div>
+            </div>
+          </details>
+
+          <details class="vs-cap-acc">
+            <summary>Position &amp; Safe Zones</summary>
+            <div class="vs-cap-acc-body">
+              <div class="vs-cap-quick-pos" role="group" aria-label="Quick vertical position">
+                <button class="btn btn-xs vs-cap-ypos-btn" type="button" data-cap-ypos="0.18">Top</button>
+                <button class="btn btn-xs vs-cap-ypos-btn" type="button" data-cap-ypos="0.50">Middle</button>
+                <button class="btn btn-xs vs-cap-ypos-btn" type="button" data-cap-ypos="0.80">Low</button>
+              </div>
+              <div class="slider-row">
+                <div class="slider-head"><label for="sl-vs-cap-x">Across (X %)</label><span id="val-vs-cap-x" class="slider-val">50%</span></div>
+                <input id="sl-vs-cap-x" type="range" min="5" max="95" step="1" value="50">
+              </div>
+              <div class="slider-row">
+                <div class="slider-head"><label for="sl-vs-cap-y">Up &amp; Down (Y %)</label><span id="val-vs-cap-y" class="slider-val">80%</span></div>
+                <input id="sl-vs-cap-y" type="range" min="5" max="95" step="1" value="80">
+              </div>
+              <p class="vs-panel-hint vs-cap-hint">Drag captions directly on the video preview.</p>
+              <div class="vs-cap-field">
+                <label class="vs-mini-lbl" for="sel-vs-cap-safe-zone">Safe Zone Guide</label>
+                <select id="sel-vs-cap-safe-zone" class="select-input select-xs" aria-label="Caption safe zone platform">
+                  <option value="auto">Auto</option>
+                  <option value="all_posts">All 3 (Posts)</option>
+                  <option value="all_strict">All 3 (Ad-Safe)</option>
+                  <option value="tiktok">TikTok</option>
+                  <option value="reels">Reels</option>
+                  <option value="shorts">YT Shorts</option>
+                  <option value="landscape_16_9">16:9 Wide</option>
+                  <option value="square_1_1">1:1 Square</option>
+                  <option value="off">Off</option>
+                </select>
+              </div>
+              <button id="btn-vs-cap-fit-panel" class="btn btn-xs vs-cap-fit-btn vs-cap-fit-wide" type="button">Fit in Safe Zone</button>
+              <p class="vs-panel-hint vs-cap-hint">Keeps captions clear of TikTok, Reels &amp; Shorts buttons/captions on vertical videos, or safely inside the frame on 16:9 wide videos.</p>
+            </div>
+          </details>
+
+          <details class="vs-cap-acc">
+            <summary>Outline, Glow &amp; Box</summary>
+            <div class="vs-cap-acc-body">
+              <div class="vs-cap-slider-color">
+                <div class="slider-row">
+                  <div class="slider-head"><label for="sl-vs-cap-outline">Outline</label><span id="val-vs-cap-outline" class="slider-val">6 px</span></div>
+                  <input id="sl-vs-cap-outline" type="range" min="0" max="12" step="0.5" value="6">
+                </div>
+                <input id="inp-vs-cap-outline-color" class="vs-cap-color-inp" type="color" value="#000000" title="Outline colour" aria-label="Outline colour">
+              </div>
+              <div class="vs-cap-slider-color">
+                <div class="slider-row">
+                  <div class="slider-head"><label for="sl-vs-cap-glow">Glow</label><span id="val-vs-cap-glow" class="slider-val">0 px</span></div>
+                  <input id="sl-vs-cap-glow" type="range" min="0" max="24" step="1" value="0">
+                </div>
+                <input id="inp-vs-cap-glow-color" class="vs-cap-color-inp" type="color" value="#38BDF8" title="Glow colour" aria-label="Glow colour">
+              </div>
+              <div class="slider-row">
+                <div class="slider-head"><label for="sl-vs-cap-shadow">Drop Shadow</label><span id="val-vs-cap-shadow" class="slider-val">5 px</span></div>
+                <input id="sl-vs-cap-shadow" type="range" min="0" max="12" step="0.5" value="5">
+              </div>
+              <div class="vs-two-col">
+                <div class="slider-row">
+                  <div class="slider-head"><label for="sl-vs-cap-opacity">Opacity</label><span id="val-vs-cap-opacity" class="slider-val">100%</span></div>
+                  <input id="sl-vs-cap-opacity" type="range" min="10" max="100" step="2" value="100">
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><label for="sl-vs-cap-line-spacing">Line Space</label><span id="val-vs-cap-line-spacing" class="slider-val">122%</span></div>
+                  <input id="sl-vs-cap-line-spacing" type="range" min="100" max="160" step="2" value="122">
+                </div>
+              </div>
+              <div class="slider-row">
+                <div class="slider-head"><label for="sl-vs-cap-rotation">Slant / Rotation</label><span id="val-vs-cap-rotation" class="slider-val">0°</span></div>
+                <input id="sl-vs-cap-rotation" type="range" min="-12" max="12" step="0.5" value="0">
+              </div>
+              <div class="vs-cap-box-divider"></div>
+              <div class="vs-cap-field-head">
+                <label class="check-row vs-cap-compact-check">
+                  <input id="chk-vs-cap-bg-enabled" type="checkbox">
+                  <span><strong>Box Behind</strong></span>
+                </label>
+                <input id="inp-vs-cap-bg" class="vs-cap-color-inp" type="color" value="#111118" title="Box colour" aria-label="Box colour">
+              </div>
+              <div id="vs-cap-bg-controls" class="vs-cap-bg-controls">
+                <div class="vs-cap-seg vs-cap-seg-4" role="group" aria-label="Box style">
+                  <button class="vs-cap-seg-btn is-active" type="button" data-cap-bg-style="pill">Pill</button>
+                  <button class="vs-cap-seg-btn" type="button" data-cap-bg-style="ribbon">Ribbon</button>
+                  <button class="vs-cap-seg-btn" type="button" data-cap-bg-style="slant">Slant</button>
+                  <button class="vs-cap-seg-btn" type="button" data-cap-bg-style="stripe">Stripe</button>
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><label for="sl-vs-cap-bg-op">Box Opacity</label><span id="val-vs-cap-bg-op" class="slider-val">72%</span></div>
+                  <input id="sl-vs-cap-bg-op" type="range" min="0" max="100" step="2" value="72">
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <details class="vs-cap-acc">
+            <summary>Active Caption &amp; Quick Emojis</summary>
+            <div class="vs-cap-acc-body">
+              <div id="vs-cap-active-words" class="vs-cap-active-words">
+                <p class="vs-panel-hint vs-cap-hint">Move the playhead over spoken words to edit text or add emojis.</p>
+              </div>
+              <div class="vs-cap-field">
+                <span class="vs-mini-lbl">Quick Emojis</span>
+                <div id="vs-cap-emoji-bar" class="vs-emoji-bar" role="group" aria-label="Insert emoji into caption word">
+                  <button class="vs-emoji-btn" type="button" data-emoji="🔥" title="Add fire emoji">🔥</button>
+                  <button class="vs-emoji-btn" type="button" data-emoji="😂" title="Add laugh emoji">😂</button>
+                  <button class="vs-emoji-btn" type="button" data-emoji="❤️" title="Add heart emoji">❤️</button>
+                  <button class="vs-emoji-btn" type="button" data-emoji="👑" title="Add crown emoji">👑</button>
+                  <button class="vs-emoji-btn" type="button" data-emoji="👍" title="Add thumbs up emoji">👍</button>
+                  <button class="vs-emoji-btn" type="button" data-emoji="🎉" title="Add party emoji">🎉</button>
+                  <button class="vs-emoji-btn" type="button" data-emoji="🚀" title="Add rocket emoji">🚀</button>
+                  <button class="vs-emoji-btn" type="button" data-emoji="✨" title="Add sparkles emoji">✨</button>
+                  <button class="vs-emoji-btn" type="button" data-emoji="💯" title="Add 100 emoji">💯</button>
+                  <button class="vs-emoji-btn" type="button" data-emoji="👀" title="Add eyes emoji">👀</button>
+                  <button class="vs-emoji-btn" type="button" data-emoji="⚡" title="Add lightning emoji">⚡</button>
+                  <button class="vs-emoji-btn" type="button" data-emoji="🎯" title="Add target emoji">🎯</button>
+                </div>
+              </div>
+            </div>
+          </details>
         </div>
       </aside>
 
@@ -436,9 +634,28 @@
             </div>
           </div>
           <div class="vs-monitor-right">
+            <button id="btn-vs-safe-zones" class="btn btn-xs vs-safe-zone-toggle" type="button" aria-pressed="false" title="Show platform safe zone overlay in preview">Safe Zones</button>
+            <select id="sel-vs-safe-zone" class="select-input select-xs vs-safe-zone-select" aria-label="Safe zone profile" title="Safe zone platform profile">
+              <option value="auto">Auto</option>
+              <option value="all_posts">All 3 (Posts)</option>
+              <option value="all_strict">All 3 (Ad-Safe)</option>
+              <option value="tiktok">TikTok</option>
+              <option value="reels">Reels</option>
+              <option value="shorts">YT Shorts</option>
+              <option value="landscape_16_9">16:9 Wide</option>
+              <option value="square_1_1">1:1 Square</option>
+              <option value="off">Off</option>
+            </select>
             <button id="btn-vs-seq-settings" class="btn btn-xs" type="button">Sequence Settings</button>
             <button id="btn-vs-reset-sel" class="btn btn-xs btn-ghost" type="button">Fit / Reset</button>
           </div>
+        </div>
+        <div id="vs-safe-zone-banner" class="vs-safe-zone-banner" role="status" aria-live="polite" hidden>
+          <span class="vs-sz-banner-text">
+            <span aria-hidden="true">⚠</span>
+            <span id="vs-safe-zone-msg">Caption extends outside the safe zone.</span>
+          </span>
+          <button id="btn-vs-cap-fit" class="btn btn-xs vs-cap-fit-btn" type="button">Fit in Safe Zone</button>
         </div>
         <div id="visual-stage-wrap" class="visual-stage-wrap">
           <canvas id="visual-stage-canvas"></canvas>
@@ -526,6 +743,17 @@
           <div id="vs-sec-text" class="vs-insp-section" hidden>
             <div class="vs-sec-title">Text Style</div>
             <textarea id="ta-vs-text" class="filler-textarea" rows="2" placeholder="Enter title or callout text…"></textarea>
+            <div id="vs-title-emoji-bar" class="vs-emoji-bar vs-emoji-bar-compact" role="group" aria-label="Insert emoji into title text">
+              <button class="vs-emoji-btn" type="button" data-emoji="🔥" title="Add fire emoji">🔥</button>
+              <button class="vs-emoji-btn" type="button" data-emoji="😂" title="Add laugh emoji">😂</button>
+              <button class="vs-emoji-btn" type="button" data-emoji="❤️" title="Add heart emoji">❤️</button>
+              <button class="vs-emoji-btn" type="button" data-emoji="👑" title="Add crown emoji">👑</button>
+              <button class="vs-emoji-btn" type="button" data-emoji="👍" title="Add thumbs up emoji">👍</button>
+              <button class="vs-emoji-btn" type="button" data-emoji="🎉" title="Add party emoji">🎉</button>
+              <button class="vs-emoji-btn" type="button" data-emoji="🚀" title="Add rocket emoji">🚀</button>
+              <button class="vs-emoji-btn" type="button" data-emoji="✨" title="Add sparkles emoji">✨</button>
+              <button class="vs-emoji-btn" type="button" data-emoji="💯" title="Add 100 emoji">💯</button>
+            </div>
             <div class="vs-two-col">
               <div class="slider-row">
                 <div class="slider-head"><label for="sl-vs-txt-size">Size</label><span id="val-vs-txt-size" class="slider-val">48</span></div>
@@ -1237,8 +1465,8 @@
   <!-- ================= DRAG-AND-DROP OVERLAY ================= -->
   <div id="drop-overlay" class="drop-overlay" hidden>
     <div class="drop-card">
-      <h3>Drop media or project file</h3>
-      <p>CutKing opens local files via Windows native picker or path input.</p>
+      <h3 id="drop-overlay-title">Drop media or project file</h3>
+      <p id="drop-overlay-sub">Your original file is never altered.</p>
     </div>
   </div>
 

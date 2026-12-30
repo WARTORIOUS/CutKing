@@ -1,6 +1,6 @@
 ; CutKing Windows Installer Script (Inno Setup 6)
 #define MyAppName "CutKing"
-#define MyAppVersion "3.0.0"
+#define MyAppVersion "3.1.0"
 #define MyAppPublisher "David William Beck"
 #define MyAppURL "https://www.dwbeck.com/blog/cutking.html"
 #define MyAppExeName "CutKing.exe"

@@ -91,6 +91,62 @@ DEFAULT_VISUAL_LAYER_COLORS: tuple[str, ...] = (
     "#14B8A6",
 )
 VALID_TEXT_ALIGNS = ("left", "center", "right")
+VALID_CAPTION_MODES = ("phrases", "one_word")
+VALID_CAPTION_HIGHLIGHT_MODES = ("colour", "pill", "none")
+VALID_CAPTION_MOTIONS = (
+    "none",
+    "fade",
+    "slide_up",
+    "pop",
+    "zoom_in",
+    "blur_rise",
+    "blur_grow",
+)
+VALID_CAPTION_BG_STYLES = ("pill", "ribbon", "slant", "stripe")
+VALID_SAFE_ZONE_PROFILES = (
+    "auto",
+    "all_posts",
+    "all_strict",
+    "tiktok",
+    "reels",
+    "shorts",
+    "landscape_16_9",
+    "square_1_1",
+    "off",
+)
+VALID_CAPTION_FONT_FAMILIES = (
+    "system",
+    "impact",
+    "arial_black",
+    "segoe_black",
+    "bahnschrift",
+    "trebuchet",
+    "georgia",
+    "comic",
+    "consolas",
+    "ink_free",
+    "script",
+    "arial",
+)
+VALID_CAPTION_PRESETS = (
+    "hormozi",
+    "beast",
+    "minimal",
+    "clean",
+    "karaoke",
+    "pop_pill",
+    "neon",
+    "marker",
+    "rapid",
+    "blocks",
+    "loud",
+    "modern",
+    "outline",
+    "ribbon",
+    "slant",
+    "stripe",
+    "custom",
+)
 
 
 def _default_text_style() -> dict[str, Any]:
@@ -1220,34 +1276,101 @@ class VisualLayer:
 @dataclass
 class CaptionBurnConfig:
     enabled: bool = False
-    font_size: int = 42
+    preset: str = "hormozi"
+    mode: str = "phrases"
+    font_family: str = "impact"
+    font_size: int = 48
+    uppercase: bool = False
     color: str = "#FFFFFF"
+    highlight_mode: str = "colour"
+    active_color: str = "#22C55E"
+    active_bg_color: str = "#7C3AED"
+    motion: str = "pop"
+    x_pos: float = 0.50
+    y_pos: float = 0.80
+    max_words_per_cue: int = 5
+    outline_width: float = 6.0
+    outline_color: str = "#000000"
+    glow_strength: float = 0.0
+    glow_color: str = "#38BDF8"
+    shadow_strength: float = 4.0
+    bg_enabled: bool = False
     bg_color: str = "#111118"
     bg_opacity: float = 0.72
-    y_pos: float = 0.86
-    max_words_per_cue: int = 6
+    bg_style: str = "pill"
+    line_spacing: float = 1.22
+    opacity: float = 1.0
+    rotation: float = 0.0
+    safe_zone_profile: str = "auto"
 
     def __post_init__(self) -> None:
         self.clamp()
 
     def clamp(self) -> None:
         self.enabled = bool(self.enabled)
+        preset = str(self.preset or "hormozi").strip().lower()
+        self.preset = preset if preset in VALID_CAPTION_PRESETS else "hormozi"
+        mode = str(self.mode or "phrases").strip().lower()
+        self.mode = mode if mode in VALID_CAPTION_MODES else "phrases"
+        ff = str(self.font_family or "impact").strip().lower()
+        self.font_family = ff if ff in VALID_CAPTION_FONT_FAMILIES else "impact"
         self.font_size = int(round(_clamp(self.font_size, 12.0, 160.0)))
+        self.uppercase = bool(self.uppercase)
         self.color = _clean_color(self.color, "#FFFFFF")
-        self.bg_color = _clean_color(self.bg_color, "#111118")
-        self.bg_opacity = _clamp(self.bg_opacity, 0.0, 1.0)
+        hm = str(self.highlight_mode or "colour").strip().lower()
+        self.highlight_mode = hm if hm in VALID_CAPTION_HIGHLIGHT_MODES else "colour"
+        self.active_color = _clean_color(self.active_color, "#22C55E")
+        self.active_bg_color = _clean_color(self.active_bg_color, "#7C3AED")
+        motion = str(self.motion or "pop").strip().lower()
+        self.motion = motion if motion in VALID_CAPTION_MOTIONS else "pop"
+        self.x_pos = _clamp(self.x_pos, 0.05, 0.95)
         self.y_pos = _clamp(self.y_pos, 0.05, 0.98)
         self.max_words_per_cue = int(round(_clamp(self.max_words_per_cue, 1.0, 20.0)))
+        self.outline_width = _clamp(self.outline_width, 0.0, 24.0)
+        self.outline_color = _clean_color(self.outline_color, "#000000")
+        self.glow_strength = _clamp(self.glow_strength, 0.0, 40.0)
+        self.glow_color = _clean_color(self.glow_color, "#38BDF8")
+        self.shadow_strength = _clamp(self.shadow_strength, 0.0, 24.0)
+        self.bg_enabled = bool(self.bg_enabled)
+        self.bg_color = _clean_color(self.bg_color, "#111118")
+        self.bg_opacity = _clamp(self.bg_opacity, 0.0, 1.0)
+        bgs = str(self.bg_style or "pill").strip().lower()
+        self.bg_style = bgs if bgs in VALID_CAPTION_BG_STYLES else "pill"
+        self.line_spacing = _clamp(self.line_spacing, 0.8, 2.2)
+        self.opacity = _clamp(self.opacity, 0.0, 1.0)
+        self.rotation = _clamp(self.rotation, -45.0, 45.0)
+        szp = str(self.safe_zone_profile or "auto").strip().lower()
+        self.safe_zone_profile = szp if szp in VALID_SAFE_ZONE_PROFILES else "auto"
 
     def update(self, patch: dict[str, Any]) -> None:
         for key in (
             "enabled",
+            "preset",
+            "mode",
+            "font_family",
             "font_size",
+            "uppercase",
             "color",
-            "bg_color",
-            "bg_opacity",
+            "highlight_mode",
+            "active_color",
+            "active_bg_color",
+            "motion",
+            "x_pos",
             "y_pos",
             "max_words_per_cue",
+            "outline_width",
+            "outline_color",
+            "glow_strength",
+            "glow_color",
+            "shadow_strength",
+            "bg_enabled",
+            "bg_color",
+            "bg_opacity",
+            "bg_style",
+            "line_spacing",
+            "opacity",
+            "rotation",
+            "safe_zone_profile",
         ):
             if key in patch and patch[key] is not None:
                 setattr(self, key, patch[key])
@@ -1256,26 +1379,91 @@ class CaptionBurnConfig:
     def to_dict(self) -> dict[str, Any]:
         return {
             "enabled": bool(self.enabled),
+            "preset": str(self.preset),
+            "mode": str(self.mode),
+            "font_family": str(self.font_family),
             "font_size": int(self.font_size),
+            "uppercase": bool(self.uppercase),
             "color": str(self.color),
-            "bg_color": str(self.bg_color),
-            "bg_opacity": round(float(self.bg_opacity), 4),
+            "highlight_mode": str(self.highlight_mode),
+            "active_color": str(self.active_color),
+            "active_bg_color": str(self.active_bg_color),
+            "motion": str(self.motion),
+            "x_pos": round(float(self.x_pos), 4),
             "y_pos": round(float(self.y_pos), 4),
             "max_words_per_cue": int(self.max_words_per_cue),
+            "outline_width": round(float(self.outline_width), 2),
+            "outline_color": str(self.outline_color),
+            "glow_strength": round(float(self.glow_strength), 2),
+            "glow_color": str(self.glow_color),
+            "shadow_strength": round(float(self.shadow_strength), 2),
+            "bg_enabled": bool(self.bg_enabled),
+            "bg_color": str(self.bg_color),
+            "bg_opacity": round(float(self.bg_opacity), 4),
+            "bg_style": str(self.bg_style),
+            "line_spacing": round(float(self.line_spacing), 3),
+            "opacity": round(float(self.opacity), 4),
+            "rotation": round(float(self.rotation), 3),
+            "safe_zone_profile": str(self.safe_zone_profile),
         }
 
     @classmethod
     def from_dict(cls, data: Any) -> CaptionBurnConfig:
         if not isinstance(data, dict):
             return cls()
+        has_bg_enabled = "bg_enabled" in data and data["bg_enabled"] is not None
+        has_preset = "preset" in data and data["preset"] is not None
+        raw_bg_op = (
+            float(data["bg_opacity"])
+            if "bg_opacity" in data and data["bg_opacity"] is not None
+            else None
+        )
+        # Backward compatibility with v3.0 projects that stored bg_opacity > 0.01 without preset/bg_enabled.
+        if not has_bg_enabled and not has_preset and raw_bg_op is not None and raw_bg_op > 0.01:
+            default_preset = "clean"
+            default_bg_enabled = True
+        else:
+            default_preset = "hormozi"
+            default_bg_enabled = False
+
         return cls(
             enabled=bool(data.get("enabled", False)),
-            font_size=int(data.get("font_size", 42) or 42),
+            preset=str(data.get("preset", default_preset) or default_preset),
+            mode=str(data.get("mode", "phrases") or "phrases"),
+            font_family=str(data.get("font_family", "impact") or "impact"),
+            font_size=int(data.get("font_size", 48) if data.get("font_size") is not None else 48),
+            uppercase=bool(data.get("uppercase", False)),
             color=str(data.get("color", "#FFFFFF")),
+            highlight_mode=str(data.get("highlight_mode", "colour") or "colour"),
+            active_color=str(data.get("active_color", "#22C55E")),
+            active_bg_color=str(data.get("active_bg_color", "#7C3AED")),
+            motion=str(data.get("motion", "pop") or "pop"),
+            x_pos=float(data.get("x_pos", 0.50) if data.get("x_pos") is not None else 0.50),
+            y_pos=float(data.get("y_pos", 0.80) if data.get("y_pos") is not None else 0.80),
+            max_words_per_cue=int(
+                data.get("max_words_per_cue", 5) if data.get("max_words_per_cue") is not None else 5
+            ),
+            outline_width=float(
+                data.get("outline_width", 6.0) if data.get("outline_width") is not None else 6.0
+            ),
+            outline_color=str(data.get("outline_color", "#000000")),
+            glow_strength=float(
+                data.get("glow_strength", 0.0) if data.get("glow_strength") is not None else 0.0
+            ),
+            glow_color=str(data.get("glow_color", "#38BDF8")),
+            shadow_strength=float(
+                data.get("shadow_strength", 4.0) if data.get("shadow_strength") is not None else 4.0
+            ),
+            bg_enabled=bool(data["bg_enabled"]) if has_bg_enabled else default_bg_enabled,
             bg_color=str(data.get("bg_color", "#111118")),
-            bg_opacity=float(data.get("bg_opacity", 0.72)),
-            y_pos=float(data.get("y_pos", 0.86)),
-            max_words_per_cue=int(data.get("max_words_per_cue", 6) or 6),
+            bg_opacity=float(raw_bg_op if raw_bg_op is not None else 0.72),
+            bg_style=str(data.get("bg_style", "pill") or "pill"),
+            line_spacing=float(
+                data.get("line_spacing", 1.22) if data.get("line_spacing") is not None else 1.22
+            ),
+            opacity=float(data.get("opacity", 1.0) if data.get("opacity") is not None else 1.0),
+            rotation=float(data.get("rotation", 0.0) if data.get("rotation") is not None else 0.0),
+            safe_zone_profile=str(data.get("safe_zone_profile", "auto") or "auto"),
         )
 
 

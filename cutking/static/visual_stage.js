@@ -43,6 +43,425 @@
     bounce: "Bounce"
   };
 
+  const EMOJI_FONT_FALLBACK = '"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji"';
+
+  const CAPTION_FONTS = {
+    system: {
+      label: "System Sans",
+      css: '"Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif, ' + EMOJI_FONT_FALLBACK
+    },
+    impact: {
+      label: "Impact",
+      css: 'Impact, "Arial Black", "Segoe UI Black", sans-serif, ' + EMOJI_FONT_FALLBACK
+    },
+    arial_black: {
+      label: "Arial Black",
+      css: '"Arial Black", "Segoe UI Black", Impact, sans-serif, ' + EMOJI_FONT_FALLBACK
+    },
+    segoe_black: {
+      label: "Segoe UI Black",
+      css: '"Segoe UI Black", "Arial Black", "Segoe UI", sans-serif, ' + EMOJI_FONT_FALLBACK
+    },
+    bahnschrift: {
+      label: "Bahnschrift",
+      css: 'Bahnschrift, "DIN Alternate", "Segoe UI", system-ui, sans-serif, ' + EMOJI_FONT_FALLBACK
+    },
+    trebuchet: {
+      label: "Trebuchet MS",
+      css: '"Trebuchet MS", "Segoe UI", system-ui, sans-serif, ' + EMOJI_FONT_FALLBACK
+    },
+    georgia: {
+      label: "Georgia",
+      css: 'Georgia, "Times New Roman", serif, ' + EMOJI_FONT_FALLBACK
+    },
+    comic: {
+      label: "Comic Sans",
+      css: '"Comic Sans MS", "Chalkboard SE", cursive, sans-serif, ' + EMOJI_FONT_FALLBACK
+    },
+    consolas: {
+      label: "Consolas Mono",
+      css: 'Consolas, "Cascadia Mono", ui-monospace, "Courier New", monospace, ' + EMOJI_FONT_FALLBACK
+    },
+    ink_free: {
+      label: "Ink Free",
+      css: '"Ink Free", "Bradley Hand", "Segoe Print", cursive, sans-serif, ' + EMOJI_FONT_FALLBACK
+    },
+    script: {
+      label: "Script",
+      css: '"Segoe Script", "Brush Script MT", "Apple Chancery", cursive, sans-serif, ' + EMOJI_FONT_FALLBACK
+    },
+    arial: {
+      label: "Arial",
+      css: 'Arial, "Helvetica Neue", Helvetica, sans-serif, ' + EMOJI_FONT_FALLBACK
+    }
+  };
+
+  function getCaptionFontStack(fontFamily) {
+    const key = String(fontFamily || "system").trim().toLowerCase();
+    const entry = CAPTION_FONTS[key];
+    return entry ? entry.css : CAPTION_FONTS.system.css;
+  }
+
+  // Exact normalized 1080x1920 safe zone geometry mirroring cutking/captions.py
+  const SAFE_ZONE_PROFILES = {
+    all_posts: {
+      id: "all_posts",
+      label: "All 3 (Posts)",
+      left: 40 / 1080,
+      right: 920 / 1080,
+      top: 252 / 1920,
+      bottom: 1470 / 1920,
+      stepY: null,
+      rightUpper: 920 / 1080,
+      rightLower: 920 / 1080,
+      polygon: [
+        [40 / 1080, 252 / 1920],
+        [920 / 1080, 252 / 1920],
+        [920 / 1080, 1470 / 1920],
+        [40 / 1080, 1470 / 1920]
+      ]
+    },
+    all_strict: {
+      id: "all_strict",
+      label: "All 3 (Ad-Safe)",
+      left: 120 / 1080,
+      right: 780 / 1080,
+      top: 288 / 1920,
+      bottom: 1248 / 1920,
+      stepY: null,
+      rightUpper: 780 / 1080,
+      rightLower: 780 / 1080,
+      polygon: [
+        [120 / 1080, 288 / 1920],
+        [780 / 1080, 288 / 1920],
+        [780 / 1080, 1248 / 1920],
+        [120 / 1080, 1248 / 1920]
+      ]
+    },
+    tiktok: {
+      id: "tiktok",
+      label: "TikTok",
+      left: 120 / 1080,
+      right: 1 - 300 / 1080,
+      top: 240 / 1920,
+      bottom: 1 - 660 / 1920,
+      stepY: 840 / 1920,
+      rightUpper: 1 - 120 / 1080,
+      rightLower: 1 - 300 / 1080,
+      polygon: [
+        [120 / 1080, 240 / 1920],
+        [1 - 120 / 1080, 240 / 1920],
+        [1 - 120 / 1080, 840 / 1920],
+        [1 - 300 / 1080, 840 / 1920],
+        [1 - 300 / 1080, 1 - 660 / 1920],
+        [120 / 1080, 1 - 660 / 1920]
+      ]
+    },
+    reels: {
+      id: "reels",
+      label: "Reels",
+      left: 65 / 1080,
+      right: 1 - 65 / 1080,
+      top: 269 / 1920,
+      bottom: 1 - 672 / 1920,
+      stepY: null,
+      rightUpper: 1 - 65 / 1080,
+      rightLower: 1 - 65 / 1080,
+      polygon: [
+        [65 / 1080, 269 / 1920],
+        [1 - 65 / 1080, 269 / 1920],
+        [1 - 65 / 1080, 1 - 672 / 1920],
+        [65 / 1080, 1 - 672 / 1920]
+      ]
+    },
+    shorts: {
+      id: "shorts",
+      label: "YT Shorts",
+      left: 48 / 1080,
+      right: 1 - 192 / 1080,
+      top: 288 / 1920,
+      bottom: 1 - 672 / 1920,
+      stepY: null,
+      rightUpper: 1 - 192 / 1080,
+      rightLower: 1 - 192 / 1080,
+      polygon: [
+        [48 / 1080, 288 / 1920],
+        [1 - 192 / 1080, 288 / 1920],
+        [1 - 192 / 1080, 1 - 672 / 1920],
+        [48 / 1080, 1 - 672 / 1920]
+      ]
+    },
+    landscape_16_9: {
+      id: "landscape_16_9",
+      label: "16:9 Wide",
+      left: 0.05,
+      right: 0.95,
+      top: 0.05,
+      bottom: 0.88,
+      stepY: null,
+      rightUpper: 0.95,
+      rightLower: 0.95,
+      polygon: [
+        [0.05, 0.05],
+        [0.95, 0.05],
+        [0.95, 0.88],
+        [0.05, 0.88]
+      ]
+    },
+    square_1_1: {
+      id: "square_1_1",
+      label: "1:1 Square",
+      left: 0.06,
+      right: 0.94,
+      top: 0.06,
+      bottom: 0.86,
+      stepY: null,
+      rightUpper: 0.94,
+      rightLower: 0.94,
+      polygon: [
+        [0.06, 0.06],
+        [0.94, 0.06],
+        [0.94, 0.86],
+        [0.06, 0.86]
+      ]
+    }
+  };
+
+  function resolveSafeZone(profile, width, height) {
+    const req = String(profile || "auto").trim().toLowerCase();
+    if (req === "off") {
+      return {
+        active: false,
+        profileId: "off",
+        requestedProfile: "off",
+        profileLabel: "Off",
+        left: 0,
+        right: 1,
+        top: 0,
+        bottom: 1,
+        stepY: null,
+        rightUpper: 1,
+        rightLower: 1,
+        polygon: [],
+        rect: { left: 0, top: 0, right: 1, bottom: 1, x: 0, y: 0, w: 1, h: 1 }
+      };
+    }
+    const w = Math.max(1, Number(width) || 1280);
+    const h = Math.max(1, Number(height) || 720);
+    let resolvedId = req;
+    if (req === "auto" || !SAFE_ZONE_PROFILES[req]) {
+      if (h > w) {
+        resolvedId = "all_posts";
+      } else if (w > h) {
+        resolvedId = "landscape_16_9";
+      } else {
+        resolvedId = "square_1_1";
+      }
+    }
+    const def = SAFE_ZONE_PROFILES[resolvedId];
+    return {
+      active: true,
+      profileId: def.id,
+      requestedProfile: req,
+      profileLabel: def.label,
+      left: def.left,
+      right: def.right,
+      top: def.top,
+      bottom: def.bottom,
+      stepY: def.stepY,
+      rightUpper: def.rightUpper,
+      rightLower: def.rightLower,
+      polygon: def.polygon.map((pt) => [pt[0], pt[1]]),
+      rect: {
+        left: def.left,
+        top: def.top,
+        right: def.right,
+        bottom: def.bottom,
+        x: def.left,
+        y: def.top,
+        w: def.right - def.left,
+        h: def.bottom - def.top,
+        stepY: def.stepY,
+        rightUpper: def.rightUpper,
+        rightLower: def.rightLower
+      }
+    };
+  }
+
+  function _isEmojiBaseCodePoint(cp) {
+    return (
+      (cp >= 0x1f300 && cp <= 0x1faff) ||
+      (cp >= 0x2600 && cp <= 0x27bf) ||
+      (cp >= 0x2300 && cp <= 0x23ff) ||
+      cp === 0x2b50 ||
+      cp === 0x2b55 ||
+      cp === 0x203c ||
+      cp === 0x2049 ||
+      cp === 0x2122 ||
+      cp === 0x2139 ||
+      (cp >= 0x1f1e6 && cp <= 0x1f1ff)
+    );
+  }
+
+  function splitTextEmojiRuns(text) {
+    const src = String(text || "");
+    if (!src) return [];
+    const cps = Array.from(src);
+    const runs = [];
+    let buf = "";
+    let bufIsEmoji = null;
+
+    const flush = () => {
+      if (buf) {
+        runs.push([buf, Boolean(bufIsEmoji)]);
+        buf = "";
+      }
+    };
+
+    let i = 0;
+    while (i < cps.length) {
+      const ch = cps[i];
+      const cp = ch.codePointAt(0);
+      let cluster = ch;
+      let isEmoji = false;
+
+      // Keycap sequence: [0-9#*] + optional FE0F + 20E3
+      if (
+        (ch >= "0" && ch <= "9") ||
+        ch === "#" ||
+        ch === "*"
+      ) {
+        if (i + 1 < cps.length && cps[i + 1].codePointAt(0) === 0x20e3) {
+          cluster += cps[i + 1];
+          i += 2;
+          isEmoji = true;
+        } else if (
+          i + 2 < cps.length &&
+          cps[i + 1].codePointAt(0) === 0xfe0f &&
+          cps[i + 2].codePointAt(0) === 0x20e3
+        ) {
+          cluster += cps[i + 1] + cps[i + 2];
+          i += 3;
+          isEmoji = true;
+        } else {
+          i += 1;
+        }
+      } else if (cp >= 0x1f1e6 && cp <= 0x1f1ff) {
+        // Regional indicator flag pair
+        if (
+          i + 1 < cps.length &&
+          cps[i + 1].codePointAt(0) >= 0x1f1e6 &&
+          cps[i + 1].codePointAt(0) <= 0x1f1ff
+        ) {
+          cluster += cps[i + 1];
+          i += 2;
+        } else {
+          i += 1;
+        }
+        isEmoji = true;
+      } else if (_isEmojiBaseCodePoint(cp)) {
+        isEmoji = true;
+        i += 1;
+        while (i < cps.length) {
+          const ncp = cps[i].codePointAt(0);
+          if (ncp === 0xfe0f || (ncp >= 0x1f3fb && ncp <= 0x1f3ff)) {
+            cluster += cps[i];
+            i += 1;
+          } else if (ncp === 0x200d && i + 1 < cps.length) {
+            cluster += cps[i] + cps[i + 1];
+            i += 2;
+          } else {
+            break;
+          }
+        }
+      } else {
+        i += 1;
+      }
+
+      if (bufIsEmoji === null) {
+        bufIsEmoji = isEmoji;
+        buf = cluster;
+      } else if (bufIsEmoji === isEmoji) {
+        buf += cluster;
+      } else {
+        flush();
+        bufIsEmoji = isEmoji;
+        buf = cluster;
+      }
+    }
+    flush();
+    return runs;
+  }
+
+  function buildCaptionCues(words, mode, maxWords) {
+    if (!Array.isArray(words) || words.length === 0) return [];
+    const normMode = String(mode || "phrases").trim().toLowerCase() === "one_word" ? "one_word" : "phrases";
+    const capMax = normMode === "one_word" ? 1 : Math.max(1, Math.min(14, Math.round(Number(maxWords) || 5)));
+
+    const cues = [];
+    let cur = [];
+    for (let i = 0; i < words.length; i += 1) {
+      const w = words[i];
+      if (!w) continue;
+      const wStart = Number(w.start !== undefined ? w.start : w.edited_start || 0);
+      const wEnd = Number(w.end !== undefined ? w.end : w.edited_end || wStart + 0.2);
+      const normW = {
+        id: w.id !== undefined ? w.id : i,
+        text: String(w.text || "").trim(),
+        start: wStart,
+        end: wEnd
+      };
+      if (normMode === "one_word") {
+        cues.push({ start: normW.start, end: normW.end, words: [normW] });
+        continue;
+      }
+      if (cur.length > 0) {
+        const prev = cur[cur.length - 1];
+        const gap = normW.start - prev.end;
+        const endPunct = /[.?!]$/.test(prev.text) && cur.length >= 2;
+        if (cur.length >= capMax || gap > 0.75 || endPunct) {
+          cues.push({ start: cur[0].start, end: prev.end, words: cur });
+          cur = [];
+        }
+      }
+      cur.push(normW);
+    }
+    if (cur.length > 0) {
+      cues.push({ start: cur[0].start, end: cur[cur.length - 1].end, words: cur });
+    }
+    return cues;
+  }
+
+  function findActiveCaptionCue(cues, tEdited) {
+    if (!Array.isArray(cues) || cues.length === 0) return null;
+    const t = Number(tEdited) || 0;
+    for (let ci = 0; ci < cues.length; ci += 1) {
+      const cue = cues[ci];
+      if (t >= cue.start - 0.04 && t <= cue.end + 0.14) {
+        const words = cue.words;
+        if (!Array.isArray(words) || words.length === 0) return null;
+        let activeWordIdx = words.length - 1;
+        for (let wi = 0; wi < words.length; wi += 1) {
+          if (t <= words[wi].end + 0.03) {
+            activeWordIdx = wi;
+            break;
+          }
+        }
+        const aw = words[activeWordIdx];
+        const wordProgress = clamp((t - aw.start) / 0.18, 0, 1);
+        return {
+          cueIndex: ci,
+          cue: cue,
+          words: words,
+          activeWordIdx: activeWordIdx,
+          wordProgress: wordProgress
+        };
+      }
+      if (cue.start > t + 0.2) break;
+    }
+    return null;
+  }
+
   function clamp(v, lo, hi) {
     const n = Number(v);
     if (!Number.isFinite(n)) return lo;
@@ -57,8 +476,18 @@
     return Math.round(Number(v || 0) * 10000) / 10000;
   }
 
+  function round3(v) {
+    return Math.round(Number(v || 0) * 1000) / 1000;
+  }
+
   function round1(v) {
     return Math.round(Number(v || 0) * 10) / 10;
+  }
+
+  function numOr(v, fallback) {
+    if (v === undefined || v === null || v === "") return fallback;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fallback;
   }
 
   function hexToRgba(hex, alpha) {
@@ -122,11 +551,11 @@
 
   function evaluateKeyframes(keyframes, tOffset, defaults) {
     const base = {
-      x: defaults && Number.isFinite(Number(defaults.x)) ? Number(defaults.x) : 0.5,
-      y: defaults && Number.isFinite(Number(defaults.y)) ? Number(defaults.y) : 0.5,
-      scale: defaults && Number.isFinite(Number(defaults.scale)) ? Number(defaults.scale) : 1.0,
-      rotation: defaults && Number.isFinite(Number(defaults.rotation)) ? Number(defaults.rotation) : 0.0,
-      opacity: defaults && Number.isFinite(Number(defaults.opacity)) ? Number(defaults.opacity) : 1.0
+      x: numOr(defaults && defaults.x, 0.5),
+      y: numOr(defaults && defaults.y, 0.5),
+      scale: numOr(defaults && defaults.scale, 1.0),
+      rotation: numOr(defaults && defaults.rotation, 0.0),
+      opacity: numOr(defaults && defaults.opacity, 1.0)
     };
     if (!Array.isArray(keyframes) || keyframes.length === 0) {
       return base;
@@ -138,21 +567,21 @@
     const first = sorted[0];
     if (sorted.length === 1 || t <= (Number(first.time_offset_sec) || 0)) {
       return {
-        x: first.x !== undefined ? Number(first.x) : base.x,
-        y: first.y !== undefined ? Number(first.y) : base.y,
-        scale: first.scale !== undefined ? Number(first.scale) : base.scale,
-        rotation: first.rotation !== undefined ? Number(first.rotation) : base.rotation,
-        opacity: first.opacity !== undefined ? Number(first.opacity) : base.opacity
+        x: numOr(first.x, base.x),
+        y: numOr(first.y, base.y),
+        scale: numOr(first.scale, base.scale),
+        rotation: numOr(first.rotation, base.rotation),
+        opacity: numOr(first.opacity, base.opacity)
       };
     }
     const last = sorted[sorted.length - 1];
     if (t >= (Number(last.time_offset_sec) || 0)) {
       return {
-        x: last.x !== undefined ? Number(last.x) : base.x,
-        y: last.y !== undefined ? Number(last.y) : base.y,
-        scale: last.scale !== undefined ? Number(last.scale) : base.scale,
-        rotation: last.rotation !== undefined ? Number(last.rotation) : base.rotation,
-        opacity: last.opacity !== undefined ? Number(last.opacity) : base.opacity
+        x: numOr(last.x, base.x),
+        y: numOr(last.y, base.y),
+        scale: numOr(last.scale, base.scale),
+        rotation: numOr(last.rotation, base.rotation),
+        opacity: numOr(last.opacity, base.opacity)
       };
     }
     for (let i = 0; i < sorted.length - 1; i += 1) {
@@ -165,27 +594,77 @@
         const u = span > 1e-9 ? (t - ta) / span : 1;
         const e = applyEasing(u, a.easing || "ease_in_out");
         return {
-          x: lerp(a.x !== undefined ? Number(a.x) : base.x, b.x !== undefined ? Number(b.x) : base.x, e),
-          y: lerp(a.y !== undefined ? Number(a.y) : base.y, b.y !== undefined ? Number(b.y) : base.y, e),
-          scale: lerp(
-            a.scale !== undefined ? Number(a.scale) : base.scale,
-            b.scale !== undefined ? Number(b.scale) : base.scale,
-            e
-          ),
-          rotation: lerp(
-            a.rotation !== undefined ? Number(a.rotation) : base.rotation,
-            b.rotation !== undefined ? Number(b.rotation) : base.rotation,
-            e
-          ),
-          opacity: lerp(
-            a.opacity !== undefined ? Number(a.opacity) : base.opacity,
-            b.opacity !== undefined ? Number(b.opacity) : base.opacity,
-            e
-          )
+          x: lerp(numOr(a.x, base.x), numOr(b.x, base.x), e),
+          y: lerp(numOr(a.y, base.y), numOr(b.y, base.y), e),
+          scale: lerp(numOr(a.scale, base.scale), numOr(b.scale, base.scale), e),
+          rotation: lerp(numOr(a.rotation, base.rotation), numOr(b.rotation, base.rotation), e),
+          opacity: lerp(numOr(a.opacity, base.opacity), numOr(b.opacity, base.opacity), e)
         };
       }
     }
     return base;
+  }
+
+  function normalizeEasing(easing, fallback) {
+    const mode = String(easing || fallback || "ease_in_out").trim().toLowerCase();
+    return EASINGS.indexOf(mode) !== -1 ? mode : "ease_in_out";
+  }
+
+  function upsertKeyframeAtOffset(keyframes, offsetSec, patch, defaults) {
+    const list = Array.isArray(keyframes)
+      ? keyframes
+          .filter((kf) => kf && typeof kf === "object")
+          .map((kf) => ({
+            time_offset_sec: round4(Math.max(0, numOr(kf.time_offset_sec, 0))),
+            x: round4(clamp(numOr(kf.x, 0.5), -0.5, 1.5)),
+            y: round4(clamp(numOr(kf.y, 0.5), -0.5, 1.5)),
+            scale: round4(clamp(numOr(kf.scale, 1.0), 0.05, 5.0)),
+            rotation: round3(clamp(numOr(kf.rotation, 0.0), -360, 360)),
+            opacity: round4(clamp(numOr(kf.opacity, 1.0), 0.0, 1.0)),
+            easing: normalizeEasing(kf.easing, "ease_in_out")
+          }))
+      : [];
+
+    const t = round4(Math.max(0, numOr(offsetSec, 0)));
+    const p = patch && typeof patch === "object" ? patch : {};
+    const evalBase = evaluateKeyframes(list, t, defaults || {});
+
+    // Match closest existing keyframe within 0.05s tolerance
+    let matchIdx = -1;
+    let bestDist = Infinity;
+    for (let i = 0; i < list.length; i += 1) {
+      const dist = Math.abs(list[i].time_offset_sec - t);
+      if (dist <= 0.05 && dist < bestDist) {
+        bestDist = dist;
+        matchIdx = i;
+      }
+    }
+
+    if (matchIdx >= 0) {
+      const existing = list[matchIdx];
+      list[matchIdx] = {
+        time_offset_sec: existing.time_offset_sec,
+        x: round4(clamp(p.x !== undefined && p.x !== null ? Number(p.x) : existing.x, -0.5, 1.5)),
+        y: round4(clamp(p.y !== undefined && p.y !== null ? Number(p.y) : existing.y, -0.5, 1.5)),
+        scale: round4(clamp(p.scale !== undefined && p.scale !== null ? Number(p.scale) : existing.scale, 0.05, 5.0)),
+        rotation: round3(clamp(p.rotation !== undefined && p.rotation !== null ? Number(p.rotation) : existing.rotation, -360, 360)),
+        opacity: round4(clamp(p.opacity !== undefined && p.opacity !== null ? Number(p.opacity) : existing.opacity, 0.0, 1.0)),
+        easing: p.easing !== undefined && p.easing !== null ? normalizeEasing(p.easing, existing.easing) : existing.easing
+      };
+    } else {
+      list.push({
+        time_offset_sec: t,
+        x: round4(clamp(p.x !== undefined && p.x !== null ? Number(p.x) : evalBase.x, -0.5, 1.5)),
+        y: round4(clamp(p.y !== undefined && p.y !== null ? Number(p.y) : evalBase.y, -0.5, 1.5)),
+        scale: round4(clamp(p.scale !== undefined && p.scale !== null ? Number(p.scale) : evalBase.scale, 0.05, 5.0)),
+        rotation: round3(clamp(p.rotation !== undefined && p.rotation !== null ? Number(p.rotation) : evalBase.rotation, -360, 360)),
+        opacity: round4(clamp(p.opacity !== undefined && p.opacity !== null ? Number(p.opacity) : evalBase.opacity, 0.0, 1.0)),
+        easing: p.easing !== undefined && p.easing !== null ? normalizeEasing(p.easing, "ease_in_out") : "ease_in_out"
+      });
+    }
+
+    list.sort((a, b) => a.time_offset_sec - b.time_offset_sec);
+    return list;
   }
 
   function evaluateMainTransform(transformOrProject, editedT) {
@@ -194,27 +673,27 @@
         ? transformOrProject.main_video_transform
         : transformOrProject || {};
     const defaults = {
-      x: tr.x !== undefined ? Number(tr.x) : 0.5,
-      y: tr.y !== undefined ? Number(tr.y) : 0.5,
-      scale: tr.scale !== undefined ? Number(tr.scale) : 1.0,
-      rotation: tr.rotation !== undefined ? Number(tr.rotation) : 0.0,
-      opacity: tr.opacity !== undefined ? Number(tr.opacity) : 1.0
+      x: numOr(tr.x, 0.5),
+      y: numOr(tr.y, 0.5),
+      scale: numOr(tr.scale, 1.0),
+      rotation: numOr(tr.rotation, 0.0),
+      opacity: numOr(tr.opacity, 1.0)
     };
     const vals =
       Array.isArray(tr.keyframes) && tr.keyframes.length > 0
-        ? evaluateKeyframes(tr.keyframes, Number(editedT) || 0, defaults)
+        ? evaluateKeyframes(tr.keyframes, Math.max(0, Number(editedT) || 0), defaults)
         : defaults;
     return {
       x: vals.x,
       y: vals.y,
-      scale: Math.max(0.05, vals.scale),
+      scale: clamp(vals.scale, 0.05, 5.0),
       rotation: vals.rotation,
       opacity: clamp(vals.opacity, 0, 1),
       flip_h: Boolean(tr.flip_h),
       flip_v: Boolean(tr.flip_v),
-      brightness: clamp(tr.brightness !== undefined ? Number(tr.brightness) : 1.0, 0.2, 2.0),
-      contrast: clamp(tr.contrast !== undefined ? Number(tr.contrast) : 1.0, 0.2, 2.0),
-      saturation: clamp(tr.saturation !== undefined ? Number(tr.saturation) : 1.0, 0.0, 2.5)
+      brightness: clamp(numOr(tr.brightness, 1.0), 0.2, 2.0),
+      contrast: clamp(numOr(tr.contrast, 1.0), 0.2, 2.0),
+      saturation: clamp(numOr(tr.saturation, 1.0), 0.0, 2.5)
     };
   }
 
@@ -278,7 +757,7 @@
 
     // Transition IN
     const inId = String(clip.transition_in || "none").trim().toLowerCase();
-    const inDur = Math.min(Math.max(0.0, Number(clip.transition_in_sec) || 0.5), dur / 2.0);
+    const inDur = Math.min(Math.max(0.0, numOr(clip.transition_in_sec, 0.5)), dur / 2.0);
     if (inId !== "none" && inDur > 1e-6 && localT < inDur) {
       const u = clamp(localT / inDur, 0, 1);
       const e = applyEasing(u, "ease_out");
@@ -327,7 +806,7 @@
 
     // Transition OUT
     const outId = String(clip.transition_out || "none").trim().toLowerCase();
-    const outDur = Math.min(Math.max(0.0, Number(clip.transition_out_sec) || 0.5), dur / 2.0);
+    const outDur = Math.min(Math.max(0.0, numOr(clip.transition_out_sec, 0.5)), dur / 2.0);
     if (outId !== "none" && outDur > 1e-6 && localT > dur - outDur) {
       const u = clamp((dur - localT) / outDur, 0, 1);
       const e = applyEasing(u, "ease_out");
@@ -398,7 +877,7 @@
     if (!a && !b) return true;
     if (!a || !b) return false;
     if (a.type !== b.type) return false;
-    if (a.type === "main") return true;
+    if (a.type === "main" || a.type === "caption") return true;
     return a.layerId === b.layerId && a.clipId === b.clipId;
   }
 
@@ -449,6 +928,10 @@
         typeof this.opts.onTransformLive === "function" ? this.opts.onTransformLive : function () {};
       this.onTransformCommit =
         typeof this.opts.onTransformCommit === "function" ? this.opts.onTransformCommit : function () {};
+      this.onSafeZoneStatus =
+        typeof this.opts.onSafeZoneStatus === "function" ? this.opts.onSafeZoneStatus : null;
+      this.onCaptionCommit =
+        typeof this.opts.onCaptionCommit === "function" ? this.opts.onCaptionCommit : null;
       this.getStickerUrl =
         typeof this.opts.getStickerUrl === "function"
           ? this.opts.getStickerUrl
@@ -473,6 +956,10 @@
       this.snapGuides = { x: false, y: false };
       this.dragState = null;
       this.hoverCursor = "default";
+      this.showSafeZones = false;
+      this.lastCaptionBox = null;
+      this.lastSafeZone = null;
+      this._lastSafeZoneStatusKey = "";
 
       this.imageCache = new Map(); // url -> {img, ready, failed}
       this.videoPool = new Map(); // clipId -> {video, url, ready, lastSeek}
@@ -530,6 +1017,170 @@
     setSelected(target) {
       this.selected = target || null;
       this._scheduleRender();
+    }
+
+    setShowSafeZones(flag) {
+      const next = Boolean(flag);
+      if (this.showSafeZones !== next) {
+        this.showSafeZones = next;
+        this.render();
+      }
+    }
+
+    getActiveCaptionCue() {
+      const burn = this.project && this.project.caption_burn;
+      if (!burn || !burn.enabled) return null;
+      const words = this.retimedWords;
+      if (!Array.isArray(words) || words.length === 0) return null;
+      const cues = buildCaptionCues(words, burn.mode, burn.max_words_per_cue);
+      const active = findActiveCaptionCue(cues, this.editedTime);
+      if (!active) return null;
+      return {
+        cueIndex: active.cueIndex,
+        words: active.words.map((w) => ({
+          id: w.id,
+          text: w.text,
+          start: w.start,
+          end: w.end
+        })),
+        activeWordIdx: active.activeWordIdx
+      };
+    }
+
+    computeCaptionFitPatch() {
+      const burn = (this.project && this.project.caption_burn) || {};
+      const outW = Math.max(1, this.logicalW);
+      const outH = Math.max(1, this.logicalH);
+      const sz = resolveSafeZone(burn.safe_zone_profile, outW, outH);
+      if (!sz || !sz.active) return null;
+
+      const curX = clamp(numOr(burn.x_pos, 0.5), 0.04, 0.96);
+      const curY = clamp(numOr(burn.y_pos, 0.8), 0.04, 0.96);
+      const curFontSize = Math.max(16, Math.round(numOr(burn.font_size, 48)));
+
+      let boxW = 0.5;
+      let boxH = 0.1;
+      let centerX = curX;
+      let centerY = curY;
+      if (this.lastCaptionBox) {
+        boxW = Math.max(0.02, this.lastCaptionBox.wNorm);
+        boxH = Math.max(0.02, this.lastCaptionBox.hNorm);
+        centerX = this.lastCaptionBox.cxNorm;
+        centerY = this.lastCaptionBox.cyNorm;
+      }
+
+      const margin = 0.004;
+      const safeTop = sz.top + margin;
+      const safeBottom = sz.bottom - margin;
+      const safeLeft = sz.left + margin;
+
+      const patch = {};
+      const calcNy = (h) => {
+        const minY = safeTop + h / 2;
+        const maxY = safeBottom - h / 2;
+        if (minY > maxY) return (safeTop + safeBottom) / 2;
+        return clamp(centerY, minY, maxY);
+      };
+
+      let ny = calcNy(boxH);
+      const getEffRight = (yCenter, h) => {
+        if (sz.stepY !== null && yCenter + h / 2 > sz.stepY) {
+          return sz.rightLower - margin;
+        }
+        return sz.rightUpper - margin;
+      };
+
+      let effRight = getEffRight(ny, boxH);
+      let availW = Math.max(0.1, effRight - safeLeft);
+      let effBoxW = boxW;
+      let effBoxH = boxH;
+
+      if (boxW > availW) {
+        const ratio = clamp((availW * 0.92) / boxW, 0.25, 1.0);
+        const nextFontSize = Math.max(16, Math.floor(curFontSize * ratio));
+        const appliedRatio = curFontSize > 0 ? nextFontSize / curFontSize : ratio;
+        if (nextFontSize < curFontSize) {
+          patch.font_size = nextFontSize;
+        }
+        effBoxW = Math.min(availW * 0.94, boxW * appliedRatio);
+        effBoxH = boxH * appliedRatio;
+        ny = calcNy(effBoxH);
+        effRight = getEffRight(ny, effBoxH);
+        availW = Math.max(0.1, effRight - safeLeft);
+      }
+
+      const minX = safeLeft + effBoxW / 2;
+      const maxX = effRight - effBoxW / 2;
+      const nx = (boxW > availW || minX > maxX) ? (safeLeft + effRight) / 2 : clamp(centerX, minX, maxX);
+
+      patch.x_pos = round4(clamp(nx, 0.04, 0.96));
+      patch.y_pos = round4(clamp(ny, 0.04, 0.96));
+      return patch;
+    }
+
+    _emitSafeZoneStatus(status) {
+      if (!this.onSafeZoneStatus) return;
+      const cb = status.captionBox;
+      const sr = status.safeRect;
+      const key = JSON.stringify([
+        Boolean(status.active),
+        Boolean(status.safe),
+        status.profileId || "",
+        status.message || "",
+        cb ? [round3(cb.left), round3(cb.top), round3(cb.right), round3(cb.bottom)] : null,
+        sr ? [round3(sr.left), round3(sr.top), round3(sr.right), round3(sr.bottom)] : null
+      ]);
+      if (key === this._lastSafeZoneStatusKey) return;
+      this._lastSafeZoneStatusKey = key;
+      this.onSafeZoneStatus(status);
+    }
+
+    _evaluateCaptionSafeZone(boxNorm, sz) {
+      if (!sz || !sz.active) {
+        return {
+          active: false,
+          safe: true,
+          profileId: sz ? sz.profileId : "off",
+          profileLabel: sz ? sz.profileLabel : "Off",
+          message: "",
+          captionBox: boxNorm || null,
+          safeRect: sz ? sz.rect : null
+        };
+      }
+      if (!boxNorm) {
+        return {
+          active: true,
+          safe: true,
+          profileId: sz.profileId,
+          profileLabel: sz.profileLabel,
+          message: "",
+          captionBox: null,
+          safeRect: sz.rect
+        };
+      }
+      const eps = 0.002;
+      const issues = [];
+      if (boxNorm.top < sz.top - eps) issues.push("top");
+      if (boxNorm.bottom > sz.bottom + eps) issues.push("bottom");
+      if (boxNorm.left < sz.left - eps) issues.push("left");
+      if (sz.stepY !== null && boxNorm.bottom > sz.stepY) {
+        if (boxNorm.right > sz.rightLower + eps) issues.push("right button column");
+      } else if (boxNorm.right > sz.rightUpper + eps) {
+        issues.push("right");
+      }
+      const safe = issues.length === 0;
+      const message = safe
+        ? ""
+        : "Caption enters " + issues.join(" & ") + " margin (" + sz.profileLabel + ")";
+      return {
+        active: true,
+        safe: safe,
+        profileId: sz.profileId,
+        profileLabel: sz.profileLabel,
+        message: message,
+        captionBox: boxNorm,
+        safeRect: sz.rect
+      };
     }
 
     getCanvasSize() {
@@ -778,10 +1429,12 @@
       );
       const scaleFactor = this.logicalH / 720;
       const fontPx = Math.max(12, Math.round((Number(st.font_size) || 48) * scaleFactor));
-      const padX = Math.round(fontPx * 0.55);
-      const padY = Math.round(fontPx * 0.34);
+      const padX = Math.max(12, Math.round(fontPx * 0.52));
+      const padY = Math.max(8, Math.round(fontPx * 0.30));
+      const lineGap = Math.max(4, Math.round(fontPx * 0.22));
       const radius = Math.max(0, Math.round((Number(st.border_radius) || 0) * scaleFactor));
-      const key = JSON.stringify([text, fontPx, st.color, st.bg_color, st.bg_opacity, st.bold, st.align, radius]);
+      const maxTextW = Math.max(80, Math.floor(this.logicalW * 0.86));
+      const key = JSON.stringify([text, fontPx, maxTextW, st.color, st.bg_color, st.bg_opacity, st.bold, st.align, radius]);
 
       const cached = this.textCache.get(key);
       if (cached) return cached;
@@ -794,17 +1447,37 @@
       const c = document.createElement("canvas");
       const ctx = c.getContext("2d");
       const weight = st.bold ? "700" : "400";
-      const fontSpec = weight + " " + fontPx + 'px "Segoe UI", system-ui, -apple-system, Roboto, sans-serif';
+      const fontSpec = weight + " " + fontPx + 'px "Segoe UI", system-ui, -apple-system, Roboto, sans-serif, ' + EMOJI_FONT_FALLBACK;
       ctx.font = fontSpec;
-      const lines = text.split(/\r?\n/);
-      const lineH = Math.round(fontPx * 1.24);
+      const rawParas = text.split(/\r?\n/);
+      const lines = [];
+      for (let pi = 0; pi < rawParas.length; pi += 1) {
+        const words = rawParas[pi].split(/\s+/).filter(Boolean);
+        if (words.length === 0) {
+          lines.push("");
+          continue;
+        }
+        let cur = words[0];
+        for (let wi = 1; wi < words.length; wi += 1) {
+          const test = cur + " " + words[wi];
+          if (ctx.measureText(test).width <= maxTextW) {
+            cur = test;
+          } else {
+            lines.push(cur);
+            cur = words[wi];
+          }
+        }
+        lines.push(cur);
+      }
+      if (lines.length === 0) lines.push("");
+      const lineH = fontPx + lineGap;
       let maxW = 40;
       for (let i = 0; i < lines.length; i += 1) {
         const m = ctx.measureText(lines[i] || " ");
         if (m.width > maxW) maxW = m.width;
       }
-      const w = Math.max(40, Math.ceil(maxW + padX * 2));
-      const h = Math.max(30, Math.ceil(lines.length * lineH + padY * 2));
+      const w = Math.max(24, Math.ceil(maxW + padX * 2));
+      const h = Math.max(20, Math.ceil(lines.length * fontPx + Math.max(0, lines.length - 1) * lineGap + padY * 2));
       c.width = w;
       c.height = h;
 
@@ -822,7 +1495,7 @@
       ctx.textAlign = align;
       const tx = align === "left" ? padX : align === "right" ? w - padX : w / 2;
       for (let i = 0; i < lines.length; i += 1) {
-        const ty = padY + i * lineH + lineH / 2;
+        const ty = padY + i * lineH + fontPx / 2;
         ctx.fillText(lines[i], tx, ty);
       }
 
@@ -880,98 +1553,507 @@
       ctx.restore();
     }
 
+    _drawRichTextRun(ctx, text, x, y, drawStroke, strokeStyle, lineWidth, fillStyle) {
+      const runs = splitTextEmojiRuns(text);
+      let cursorX = x;
+      for (let ri = 0; ri < runs.length; ri += 1) {
+        const seg = runs[ri][0];
+        const isEmoji = runs[ri][1];
+        const segW = ctx.measureText(seg).width;
+        if (drawStroke && !isEmoji) {
+          ctx.strokeStyle = strokeStyle;
+          ctx.lineWidth = lineWidth;
+          ctx.lineJoin = "round";
+          ctx.miterLimit = 2;
+          ctx.strokeText(seg, cursorX, y);
+        } else if (!drawStroke) {
+          if (isEmoji) {
+            ctx.save();
+            ctx.shadowBlur = 0;
+            ctx.shadowColor = "transparent";
+            ctx.shadowOffsetX = 0;
+            ctx.shadowOffsetY = 0;
+            ctx.fillStyle = fillStyle;
+            ctx.fillText(seg, cursorX, y);
+            ctx.restore();
+          } else {
+            ctx.fillStyle = fillStyle;
+            ctx.fillText(seg, cursorX, y);
+          }
+        }
+        cursorX += segW;
+      }
+    }
+
+    _computeCaptionMotion(motion, progress, fontPx, scaleFactor) {
+      const m = String(motion || "none").trim().toLowerCase();
+      const p = clamp(progress, 0, 1);
+      const eOut = applyEasing(p, "ease_out");
+      if (m === "fade") {
+        return { alpha: lerp(0.2, 1.0, eOut), dy: 0, scale: 1.0, blur: 0 };
+      }
+      if (m === "slide_up") {
+        return {
+          alpha: lerp(0.25, 1.0, eOut),
+          dy: (1 - eOut) * 0.45 * fontPx,
+          scale: 1.0,
+          blur: 0
+        };
+      }
+      if (m === "pop") {
+        const sc = p < 0.55 ? lerp(0.78, 1.16, p / 0.55) : lerp(1.16, 1.0, (p - 0.55) / 0.45);
+        return { alpha: 1.0, dy: 0, scale: sc, blur: 0 };
+      }
+      if (m === "zoom_in") {
+        return {
+          alpha: lerp(0.3, 1.0, eOut),
+          dy: 0,
+          scale: lerp(0.65, 1.0, eOut),
+          blur: 0
+        };
+      }
+      if (m === "blur_rise") {
+        return {
+          alpha: lerp(0.25, 1.0, eOut),
+          dy: (1 - eOut) * 0.35 * fontPx,
+          scale: 1.0,
+          blur: (1 - eOut) * 6.0 * scaleFactor
+        };
+      }
+      if (m === "blur_grow") {
+        return {
+          alpha: lerp(0.25, 1.0, eOut),
+          dy: 0,
+          scale: lerp(0.78, 1.0, eOut),
+          blur: (1 - eOut) * 7.0 * scaleFactor
+        };
+      }
+      return { alpha: 1.0, dy: 0, scale: 1.0, blur: 0 };
+    }
+
     _renderCaptions(ctx, outW, outH) {
       const burn = this.project && this.project.caption_burn;
-      if (!burn || !burn.enabled) return;
-      const words = this.retimedWords;
-      if (!Array.isArray(words) || words.length === 0) return;
+      const sz = resolveSafeZone(burn && burn.safe_zone_profile, outW, outH);
+      this.lastSafeZone = sz;
 
-      const maxWords = Math.max(1, Math.min(16, Math.round(Number(burn.max_words_per_cue) || 6)));
-      const t = this.editedTime;
-
-      // Group words into cues
-      let activeCue = null;
-      let activeWordIdx = -1;
-      for (let i = 0; i < words.length; i += maxWords) {
-        const chunk = words.slice(i, i + maxWords);
-        const first = chunk[0];
-        const last = chunk[chunk.length - 1];
-        const nextWord = words[i + maxWords];
-        const cueStart = Number(first.start || first.edited_start || 0);
-        const rawEnd = Number(last.end || last.edited_end || cueStart + 0.4);
-        const cueEnd = nextWord
-          ? Math.min(rawEnd + 0.25, Number(nextWord.start || nextWord.edited_start || rawEnd))
-          : rawEnd + 0.25;
-        if (t >= cueStart - 0.05 && t <= cueEnd) {
-          activeCue = chunk;
-          for (let j = 0; j < chunk.length; j += 1) {
-            const ws = Number(chunk[j].start || chunk[j].edited_start || 0);
-            const we = Number(chunk[j].end || chunk[j].edited_end || ws);
-            if (t >= ws - 0.02 && t <= we + 0.06) {
-              activeWordIdx = j;
-              break;
-            }
-          }
-          if (activeWordIdx === -1) {
-            for (let j = chunk.length - 1; j >= 0; j -= 1) {
-              const ws = Number(chunk[j].start || chunk[j].edited_start || 0);
-              if (t >= ws) {
-                activeWordIdx = j;
-                break;
-              }
-            }
-          }
-          break;
-        }
+      if (!burn || !burn.enabled) {
+        this.lastCaptionBox = null;
+        this._emitSafeZoneStatus({
+          active: false,
+          safe: true,
+          profileId: sz.profileId,
+          profileLabel: sz.profileLabel,
+          message: "",
+          captionBox: null,
+          safeRect: sz.rect
+        });
+        return;
       }
-      if (!activeCue) return;
+
+      const words = this.retimedWords;
+      if (!Array.isArray(words) || words.length === 0) {
+        this.lastCaptionBox = null;
+        this._emitSafeZoneStatus(this._evaluateCaptionSafeZone(null, sz));
+        return;
+      }
+
+      const mode = String(burn.mode || "phrases").trim().toLowerCase() === "one_word" ? "one_word" : "phrases";
+      const cues = buildCaptionCues(words, mode, burn.max_words_per_cue);
+      const active = findActiveCaptionCue(cues, this.editedTime);
+      if (!active || !active.words || active.words.length === 0) {
+        this.lastCaptionBox = null;
+        this._emitSafeZoneStatus(this._evaluateCaptionSafeZone(null, sz));
+        return;
+      }
+
+      const activeCue = active.words;
+      const activeWordIdx = active.activeWordIdx;
+      const wordProgress = active.wordProgress;
 
       const scaleFactor = outH / 720;
-      const fontPx = Math.max(14, Math.round((Number(burn.font_size) || 42) * scaleFactor));
-      const padX = Math.round(fontPx * 0.56);
-      const padY = Math.round(fontPx * 0.30);
-      const yCenter = outH * clamp(burn.y_pos !== undefined ? Number(burn.y_pos) : 0.86, 0.08, 0.96);
+      const fontPx = Math.max(14, Math.round((Number(burn.font_size) || 48) * scaleFactor));
+      const lineSpacing = clamp(numOr(burn.line_spacing, 1.22), 0.9, 2.0);
+      const lineStep = fontPx * lineSpacing;
+      const lineGap = Math.max(0, lineStep - fontPx);
+      const uppercase = Boolean(burn.uppercase);
+      const fontStack = getCaptionFontStack(burn.font_family);
+      const textColor = String(burn.color || "#FFFFFF");
+      const rawHighlight = String(burn.highlight_mode || "colour").trim().toLowerCase();
+      const highlightMode = rawHighlight === "color" ? "colour" : rawHighlight === "pill" || rawHighlight === "none" ? rawHighlight : "colour";
+      const activeColor = String(burn.active_color || "#22C55E");
+      const activeBgColor = String(burn.active_bg_color || "#7C3AED");
+      const outlineWidth = Math.max(0, numOr(burn.outline_width, 0));
+      const outlineColor = String(burn.outline_color || "#000000");
+      const glowStrength = Math.max(0, numOr(burn.glow_strength, 0));
+      const glowColor = String(burn.glow_color || "#38BDF8");
+      const shadowStrength = Math.max(0, numOr(burn.shadow_strength, 0));
+      const legacyBgEnabled = burn.bg_enabled === undefined ? numOr(burn.bg_opacity, 0) > 0.01 && !burn.preset : Boolean(burn.bg_enabled);
+      const bgOpacity = clamp(numOr(burn.bg_opacity, 0.72), 0, 1);
+      const bgEnabled = legacyBgEnabled && bgOpacity > 0.01;
+      const bgColor = String(burn.bg_color || "#111118");
+      const rawBgStyle = String(burn.bg_style || "pill").trim().toLowerCase();
+      const bgStyle = rawBgStyle === "ribbon" || rawBgStyle === "slant" || rawBgStyle === "stripe" ? rawBgStyle : "pill";
+      const opacity = clamp(numOr(burn.opacity, 1.0), 0.05, 1.0);
+      const rotationDeg = clamp(numOr(burn.rotation, 0.0), -45, 45);
+      const rotRad = (rotationDeg * Math.PI) / 180;
+      const motion = String(burn.motion || "none").trim().toLowerCase();
+
+      const xPos = clamp(numOr(burn.x_pos, 0.5), 0.04, 0.96);
+      const yPos = clamp(numOr(burn.y_pos, 0.8), 0.04, 0.96);
+      const cx = outW * xPos;
+      const cy = outH * yPos;
+
+      const displayTexts = activeCue.map((w) => {
+        const raw = String(w.text || "");
+        return uppercase ? raw.toUpperCase() : raw;
+      });
+
+      const padX = Math.max(12, Math.round(fontPx * 0.46));
+      const padY = Math.max(7, Math.round(fontPx * 0.25));
 
       ctx.save();
-      ctx.font = "700 " + fontPx + 'px "Segoe UI", system-ui, -apple-system, Roboto, sans-serif';
+      ctx.font = "700 " + fontPx + "px " + fontStack;
       ctx.textBaseline = "middle";
       ctx.textAlign = "left";
 
-      const spaceW = ctx.measureText(" ").width;
-      const widths = activeCue.map((w) => ctx.measureText(String(w.text || "")).width);
-      const totalW = widths.reduce((acc, v) => acc + v, 0) + spaceW * Math.max(0, activeCue.length - 1);
-      const boxW = Math.min(outW * 0.92, totalW + padX * 2);
-      const boxH = fontPx * 1.38 + padY;
-      const boxX = (outW - boxW) / 2;
-      const boxY = yCenter - boxH / 2;
+      const spaceW = Math.max(4, ctx.measureText(" ").width);
+      const tokenWidths = displayTexts.map((txt) => ctx.measureText(txt || " ").width);
+      const effSafeRight = sz.active
+        ? (sz.stepY !== null && yPos >= sz.stepY - 0.05 ? sz.rightLower : sz.rightUpper)
+        : 0.94;
+      const safeSpanW = sz.active ? Math.min(0.88, Math.max(0.45, effSafeRight - sz.left - 0.02)) : 0.88;
+      const maxLineW = Math.max(80, Math.floor(outW * safeSpanW));
 
-      const bgOp = clamp(burn.bg_opacity !== undefined ? Number(burn.bg_opacity) : 0.72, 0, 1);
-      if (bgOp > 0.01) {
-        drawRoundedRectPath(ctx, boxX, boxY, boxW, boxH, Math.round(12 * scaleFactor));
-        ctx.fillStyle = hexToRgba(burn.bg_color || "#111118", bgOp);
-        ctx.fill();
+      const lines = [];
+      let curLine = [];
+      let curW = 0;
+      for (let i = 0; i < tokenWidths.length; i += 1) {
+        const tw = tokenWidths[i];
+        const addW = curLine.length === 0 ? tw : spaceW + tw;
+        if (curLine.length > 0 && curW + addW > maxLineW) {
+          lines.push(curLine);
+          curLine = [i];
+          curW = tw;
+        } else {
+          curLine.push(i);
+          curW += addW;
+        }
+      }
+      if (curLine.length > 0) lines.push(curLine);
+
+      const lineWList = lines.map(
+        (ln) => ln.reduce((acc, idx) => acc + tokenWidths[idx], 0) + spaceW * Math.max(0, ln.length - 1)
+      );
+      const maxW = lineWList.reduce((acc, v) => Math.max(acc, v), 0);
+      const extraPad = Math.max(outlineWidth * scaleFactor, 0);
+      const textBlockW = maxW + padX * 2 + extraPad * 2;
+      const boxW = Math.min(outW * 0.96, textBlockW);
+      const boxH = lines.length * fontPx + Math.max(0, lines.length - 1) * lineGap + padY * 2 + extraPad * 1.4;
+
+      const animateWholeCue = mode === "one_word" || highlightMode === "none";
+      const motionState = this._computeCaptionMotion(motion, wordProgress, fontPx, scaleFactor);
+
+      ctx.translate(cx, cy);
+      ctx.rotate(rotRad);
+      ctx.globalAlpha = opacity * (animateWholeCue ? motionState.alpha : 1.0);
+
+      if (animateWholeCue && motion !== "none") {
+        ctx.translate(0, motionState.dy);
+        ctx.scale(motionState.scale, motionState.scale);
+        if (motionState.blur > 0.15 && "filter" in ctx) {
+          ctx.filter = "blur(" + motionState.blur.toFixed(2) + "px)";
+        }
       }
 
-      const fitScale = totalW > boxW - padX * 2 ? (boxW - padX * 2) / totalW : 1;
-      let cursorX = outW / 2 - (totalW * fitScale) / 2;
-      for (let i = 0; i < activeCue.length; i += 1) {
-        const isActive = i === activeWordIdx;
-        ctx.fillStyle = isActive ? "#FACC15" : String(burn.color || "#FFFFFF");
-        if (fitScale < 0.999) {
-          ctx.save();
-          ctx.translate(cursorX, yCenter);
-          ctx.scale(fitScale, fitScale);
-          ctx.fillText(String(activeCue[i].text || ""), 0, 0);
-          ctx.restore();
+      // Draw caption background style
+      if (bgEnabled) {
+        const bgRgba = hexToRgba(bgColor, bgOpacity);
+        ctx.save();
+        if (bgStyle === "ribbon") {
+          const ribW = Math.max(outW, boxW) * 1.45;
+          ctx.fillStyle = bgRgba;
+          ctx.fillRect(-ribW / 2, -boxH / 2, ribW, boxH);
+        } else if (bgStyle === "slant") {
+          const slW = boxW + padX * 0.7;
+          const sk = Math.round(boxH * 0.22);
+          ctx.beginPath();
+          ctx.moveTo(-slW / 2 + sk, -boxH / 2);
+          ctx.lineTo(slW / 2 + sk, -boxH / 2);
+          ctx.lineTo(slW / 2 - sk, boxH / 2);
+          ctx.lineTo(-slW / 2 - sk, boxH / 2);
+          ctx.closePath();
+          ctx.fillStyle = bgRgba;
+          ctx.fill();
+        } else if (bgStyle === "stripe") {
+          ctx.fillStyle = bgRgba;
+          ctx.fillRect(-boxW / 2, -boxH / 2, boxW, boxH);
         } else {
-          ctx.fillText(String(activeCue[i].text || ""), cursorX, yCenter);
+          // pill
+          const pillRad = Math.min(Math.max(4, Math.round(14 * scaleFactor)), boxH / 2);
+          drawRoundedRectPath(ctx, -boxW / 2, -boxH / 2, boxW, boxH, pillRad);
+          ctx.fillStyle = bgRgba;
+          ctx.fill();
         }
-        cursorX += (widths[i] + spaceW) * fitScale;
+        ctx.restore();
+      }
+
+      // Render lines & words
+      const strokePx = outlineWidth * scaleFactor * 2;
+      let yCur = -boxH / 2 + padY + extraPad * 0.7 + fontPx / 2;
+      for (let li = 0; li < lines.length; li += 1) {
+        const ln = lines[li];
+        const lw = lineWList[li];
+        let cursorX = -lw / 2;
+        for (let k = 0; k < ln.length; k += 1) {
+          const idx = ln[k];
+          const tw = tokenWidths[idx];
+          const wordText = displayTexts[idx];
+          const isActive = idx === activeWordIdx;
+          const wordCenterX = cursorX + tw / 2;
+          const wordFill = isActive && highlightMode === "colour" ? activeColor : isActive && highlightMode === "pill" ? activeColor : textColor;
+
+          ctx.save();
+          ctx.translate(wordCenterX, yCur);
+          if (isActive && !animateWholeCue && motion !== "none") {
+            ctx.translate(0, motionState.dy);
+            ctx.scale(motionState.scale, motionState.scale);
+            ctx.globalAlpha *= motionState.alpha;
+            if (motionState.blur > 0.15 && "filter" in ctx) {
+              ctx.filter = "blur(" + motionState.blur.toFixed(2) + "px)";
+            }
+          }
+
+          // Active word pill background
+          if (isActive && highlightMode === "pill") {
+            const pPadX = Math.max(6, Math.round(fontPx * 0.22));
+            const pPadY = Math.max(3, Math.round(fontPx * 0.12));
+            const pW = tw + pPadX * 2;
+            const pH = fontPx + pPadY * 2;
+            const pRad = Math.min(Math.max(4, Math.round(fontPx * 0.22)), pH / 2);
+            drawRoundedRectPath(ctx, -pW / 2, -pH / 2, pW, pH, pRad);
+            ctx.fillStyle = activeBgColor;
+            ctx.fill();
+          }
+
+          const drawX = -tw / 2;
+
+          // Glow halo
+          if (glowStrength > 0.05) {
+            ctx.save();
+            ctx.shadowColor = glowColor;
+            ctx.shadowBlur = glowStrength * scaleFactor * 1.4;
+            ctx.shadowOffsetX = 0;
+            ctx.shadowOffsetY = 0;
+            this._drawRichTextRun(ctx, wordText, drawX, 0, false, outlineColor, strokePx, wordFill);
+            ctx.restore();
+          }
+
+          // Drop shadow + outline
+          if (outlineWidth > 0.05) {
+            ctx.save();
+            if (shadowStrength > 0.05) {
+              ctx.shadowColor = "rgba(0, 0, 0, 0.72)";
+              ctx.shadowBlur = shadowStrength * scaleFactor * 1.1;
+              ctx.shadowOffsetX = shadowStrength * scaleFactor * 0.28;
+              ctx.shadowOffsetY = shadowStrength * scaleFactor * 0.36;
+            }
+            this._drawRichTextRun(ctx, wordText, drawX, 0, true, outlineColor, strokePx, wordFill);
+            ctx.restore();
+          } else if (shadowStrength > 0.05) {
+            ctx.save();
+            ctx.shadowColor = "rgba(0, 0, 0, 0.72)";
+            ctx.shadowBlur = shadowStrength * scaleFactor * 1.1;
+            ctx.shadowOffsetX = shadowStrength * scaleFactor * 0.28;
+            ctx.shadowOffsetY = shadowStrength * scaleFactor * 0.36;
+            this._drawRichTextRun(ctx, wordText, drawX, 0, false, outlineColor, strokePx, wordFill);
+            ctx.restore();
+          }
+
+          // Crisp foreground text + full-colour emojis
+          this._drawRichTextRun(ctx, wordText, drawX, 0, false, outlineColor, strokePx, wordFill);
+          ctx.restore();
+
+          cursorX += tw + spaceW;
+        }
+        yCur += lineStep;
+      }
+      ctx.restore();
+
+      // Compute rotated bounding box for hit-testing & safe zone evaluation
+      const hw = boxW / 2;
+      const hh = boxH / 2;
+      const rCos = Math.abs(Math.cos(rotRad));
+      const rSin = Math.abs(Math.sin(rotRad));
+      const aabbHW = hw * rCos + hh * rSin;
+      const aabbHH = hw * rSin + hh * rCos;
+      const boxNorm = {
+        left: (cx - aabbHW) / outW,
+        right: (cx + aabbHW) / outW,
+        top: (cy - aabbHH) / outH,
+        bottom: (cy + aabbHH) / outH,
+        cxNorm: cx / outW,
+        cyNorm: cy / outH,
+        wNorm: (aabbHW * 2) / outW,
+        hNorm: (aabbHH * 2) / outH
+      };
+      this.lastCaptionBox = boxNorm;
+      this._emitSafeZoneStatus(this._evaluateCaptionSafeZone(boxNorm, sz));
+
+      // Push draggable caption hitBox (top-most body; clip handles still take priority!)
+      this.hitBoxes.push({
+        target: { type: "caption" },
+        cx: cx,
+        cy: cy,
+        w: boxW,
+        h: boxH,
+        rotation: rotationDeg,
+        locked: false,
+        currentX: xPos,
+        currentY: yPos,
+        currentRotation: rotationDeg,
+        currentScale: 1.0,
+        currentOpacity: opacity,
+        hasKeyframes: false,
+        offsetSec: 0,
+        baseDefaults: { x: xPos, y: yPos, scale: 1.0, rotation: rotationDeg, opacity: opacity },
+        kind: "caption"
+      });
+    }
+
+    _renderMotionPath(ctx, target, scaleX, scaleY) {
+      const obj = this._getTargetObject(target, false);
+      if (!obj || !Array.isArray(obj.keyframes) || obj.keyframes.length < 2) return;
+
+      const sorted = obj.keyframes.slice().sort((a, b) => {
+        return (Number(a && a.time_offset_sec) || 0) - (Number(b && b.time_offset_sec) || 0);
+      });
+      const curOffset =
+        target.type === "main"
+          ? Math.max(0, Number(this.editedTime) || 0)
+          : clamp(
+              (Number(this.editedTime) || 0) - (Number(obj.start_sec) || 0),
+              0,
+              Math.max(0.05, Number(obj.duration_sec) || 0.05)
+            );
+
+      const pts = sorted.map((kf) => ({
+        x: numOr(kf.x, 0.5) * this.logicalW * scaleX,
+        y: numOr(kf.y, 0.5) * this.logicalH * scaleY,
+        t: numOr(kf.time_offset_sec, 0)
+      }));
+
+      ctx.save();
+      // Subtle contrast shadow path
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i += 1) {
+        ctx.lineTo(pts[i].x, pts[i].y);
+      }
+      ctx.setLineDash([6, 5]);
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.45)";
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      // Violet dashed tween path
+      ctx.strokeStyle = "rgba(167, 139, 250, 0.88)";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Tiny diamond nodes at each keyframe (x, y)
+      for (let i = 0; i < pts.length; i += 1) {
+        const pt = pts[i];
+        const isCurrent = Math.abs(pt.t - curOffset) <= 0.05;
+        const r = isCurrent ? 5.5 : 4.2;
+        ctx.save();
+        ctx.translate(pt.x, pt.y);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = isCurrent ? "#FACC15" : "#FFFFFF";
+        ctx.strokeStyle = isCurrent ? "#111118" : "#7C3AED";
+        ctx.lineWidth = 1.8;
+        ctx.fillRect(-r, -r, r * 2, r * 2);
+        ctx.strokeRect(-r, -r, r * 2, r * 2);
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    _renderSafeZoneOverlay(ctx) {
+      if (!this.showSafeZones) return;
+      const sz = this.lastSafeZone || resolveSafeZone(this.project && this.project.caption_burn && this.project.caption_burn.safe_zone_profile, this.logicalW, this.logicalH);
+      if (!sz || !sz.active || !Array.isArray(sz.polygon) || sz.polygon.length < 3) return;
+
+      const W = this.displayW;
+      const H = this.displayH;
+      const pts = sz.polygon.map((p) => ({ x: p[0] * W, y: p[1] * H }));
+
+      ctx.save();
+      // Subtle translucent red tint outside the safe polygon using even-odd fill rule
+      ctx.beginPath();
+      ctx.rect(0, 0, W, H);
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i += 1) {
+        ctx.lineTo(pts[i].x, pts[i].y);
+      }
+      ctx.closePath();
+      ctx.fillStyle = "rgba(239, 68, 68, 0.14)";
+      ctx.fill("evenodd");
+
+      // Crisp dashed amber border around exact safe zone polygon
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i += 1) {
+        ctx.lineTo(pts[i].x, pts[i].y);
+      }
+      ctx.closePath();
+      ctx.strokeStyle = "#F59E0B";
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([6, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Top-left label pill inside safe box
+      const label = "Safe area · " + sz.profileLabel;
+      ctx.font = '600 10.5px "Segoe UI", system-ui, sans-serif';
+      const lw = ctx.measureText(label).width;
+      const lx = clamp(pts[0].x + 6, 4, Math.max(4, W - lw - 16));
+      const ly = clamp(pts[0].y + 6, 4, Math.max(4, H - 22));
+      drawRoundedRectPath(ctx, lx, ly, lw + 10, 17, 4);
+      ctx.fillStyle = "rgba(17, 17, 24, 0.78)";
+      ctx.fill();
+      ctx.fillStyle = "#FBBF24";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, lx + 5, ly + 8.5);
+
+      // Subtle helper label in bottom danger margin if tall enough and clear of caption text
+      const botY = sz.bottom * H;
+      const botMargin = H - botY;
+      if (botMargin >= 22) {
+        const labelYNorm = (botY + botMargin / 2) / Math.max(1, H);
+        const cb = this.lastCaptionBox;
+        const overlapsCap =
+          cb &&
+          cb.bottom >= labelYNorm - 0.045 &&
+          cb.top <= labelYNorm + 0.045 &&
+          cb.right >= 0.30 &&
+          cb.left <= 0.70;
+        if (!overlapsCap) {
+          const marginLabel = sz.profileId === "landscape_16_9" ? "Player controls" : "Platform UI";
+          ctx.font = '600 10px "Segoe UI", system-ui, sans-serif';
+          ctx.fillStyle = "rgba(254, 202, 202, 0.85)";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(marginLabel, W / 2, botY + botMargin / 2);
+        }
       }
       ctx.restore();
     }
 
     _renderSelectionOverlay(ctx, scaleX, scaleY) {
+      // Preview-only Safe Zone overlay (never exported)
+      this._renderSafeZoneOverlay(ctx);
+
       // Snap guide lines (logical coordinates mapped to display pixels)
       if (this.snapGuides.x || this.snapGuides.y) {
         ctx.save();
@@ -995,9 +2077,58 @@
         ctx.restore();
       }
 
+      // Highlight caption outline & readout while actively dragging caption
+      if (this.dragState && this.dragState.target && this.dragState.target.type === "caption") {
+        const capBox = this._findHitBoxForTarget({ type: "caption" });
+        if (capBox) {
+          const ccx = capBox.cx * scaleX;
+          const ccy = capBox.cy * scaleY;
+          const chw = (capBox.w * scaleX) / 2;
+          const chh = (capBox.h * scaleY) / 2;
+          const crad = (capBox.rotation * Math.PI) / 180;
+          ctx.save();
+          ctx.translate(ccx, ccy);
+          ctx.rotate(crad);
+          ctx.strokeStyle = "rgba(0, 0, 0, 0.55)";
+          ctx.lineWidth = 3;
+          ctx.strokeRect(-chw, -chh, chw * 2, chh * 2);
+          ctx.strokeStyle = "#F59E0B";
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([5, 3]);
+          ctx.strokeRect(-chw, -chh, chw * 2, chh * 2);
+          ctx.setLineDash([]);
+          ctx.restore();
+
+          if (this.dragState.badge) {
+            ctx.save();
+            ctx.font = '600 11px ui-monospace, "Cascadia Code", Consolas, monospace';
+            const txt = this.dragState.badge;
+            const tw = ctx.measureText(txt).width;
+            const bw = tw + 14;
+            const bh = 22;
+            const bx = clamp(ccx - bw / 2, 6, this.displayW - bw - 6);
+            const by = clamp(ccy - chh - 30, 6, this.displayH - bh - 6);
+            drawRoundedRectPath(ctx, bx, by, bw, bh, 6);
+            ctx.fillStyle = "rgba(17, 17, 24, 0.88)";
+            ctx.fill();
+            ctx.strokeStyle = "rgba(245, 158, 11, 0.85)";
+            ctx.lineWidth = 1;
+            ctx.stroke();
+            ctx.fillStyle = "#FFFFFF";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(txt, bx + bw / 2, by + bh / 2);
+            ctx.restore();
+          }
+        }
+      }
+
       if (!this.selected) return;
       const box = this._findHitBoxForTarget(this.selected);
       if (!box) return;
+
+      // Dashed motion path connecting keyframe (x, y) positions with diamond nodes
+      this._renderMotionPath(ctx, this.selected, scaleX, scaleY);
 
       const cx = box.cx * scaleX;
       const cy = box.cy * scaleY;
@@ -1176,6 +2307,7 @@
         ctx.drawImage(this.video, -drawW / 2, -drawH / 2, drawW, drawH);
         ctx.restore();
 
+        const mainTr = (this.project && this.project.main_video_transform) || {};
         this.hitBoxes.push({
           target: { type: "main" },
           cx: cx,
@@ -1187,6 +2319,17 @@
           currentScale: mainState.scale,
           currentX: mainState.x,
           currentY: mainState.y,
+          currentRotation: mainState.rotation,
+          currentOpacity: mainState.opacity,
+          hasKeyframes: Array.isArray(mainTr.keyframes) && mainTr.keyframes.length > 0,
+          offsetSec: Math.max(0, Number(this.editedTime) || 0),
+          baseDefaults: {
+            x: mainState.x,
+            y: mainState.y,
+            scale: mainState.scale,
+            rotation: mainState.rotation,
+            opacity: mainState.opacity
+          },
           kind: "main"
         });
       } else {
@@ -1327,6 +2470,16 @@
           }
           ctx.restore();
 
+          const clipBase = {
+            x: numOr(clip.x, 0.5),
+            y: numOr(clip.y, 0.5),
+            scale: numOr(clip.scale, 0.45),
+            rotation: numOr(clip.rotation, 0.0),
+            opacity: numOr(clip.opacity, 1.0)
+          };
+          const clipHasKfs = Array.isArray(clip.keyframes) && clip.keyframes.length > 0;
+          const rawVals = clipHasKfs ? evaluateKeyframes(clip.keyframes, st.local_t, clipBase) : clipBase;
+
           this.hitBoxes.push({
             target: { type: "clip", layerId: layer.id, clipId: clip.id },
             cx: cx,
@@ -1335,10 +2488,20 @@
             h: drawH,
             rotation: st.rotation,
             locked: Boolean(layer.locked),
-            currentScale: Number(clip.scale !== undefined ? clip.scale : 0.45),
-            currentX: Number(clip.x !== undefined ? clip.x : 0.5),
-            currentY: Number(clip.y !== undefined ? clip.y : 0.5),
-            currentRotation: Number(clip.rotation !== undefined ? clip.rotation : 0.0),
+            currentScale: clamp(rawVals.scale, 0.05, 5.0),
+            currentX: rawVals.x,
+            currentY: rawVals.y,
+            currentRotation: rawVals.rotation,
+            currentOpacity: clamp(rawVals.opacity, 0, 1),
+            hasKeyframes: clipHasKfs,
+            offsetSec: st.local_t,
+            baseDefaults: {
+              x: rawVals.x,
+              y: rawVals.y,
+              scale: clamp(rawVals.scale, 0.05, 5.0),
+              rotation: rawVals.rotation,
+              opacity: clamp(rawVals.opacity, 0, 1)
+            },
             kind: clip.kind
           });
         }
@@ -1448,14 +2611,13 @@
       this.canvas.style.cursor = hit ? (hit.locked ? "not-allowed" : "move") : "default";
     }
 
-    _applyLocalPatch(target, patch) {
-      if (!this.project || !target || !patch) return;
+    _getTargetObject(target, createMain) {
+      if (!this.project || !target) return null;
       if (target.type === "main") {
-        if (!this.project.main_video_transform) {
+        if (!this.project.main_video_transform && createMain) {
           this.project.main_video_transform = {};
         }
-        Object.assign(this.project.main_video_transform, patch);
-        return;
+        return this.project.main_video_transform || null;
       }
       const layers = this.project.visual_layers || [];
       for (let i = 0; i < layers.length; i += 1) {
@@ -1463,23 +2625,65 @@
           const clips = layers[i].clips || [];
           for (let j = 0; j < clips.length; j += 1) {
             if (clips[j].id === target.clipId) {
-              Object.assign(clips[j], patch);
-              return;
+              return clips[j];
             }
           }
         }
       }
+      return null;
     }
 
-    _queueLiveEmit(target, patch) {
-      this._pendingLivePatch = { target: target, patch: patch };
+    _applyLocalPatch(target, patch) {
+      const obj = this._getTargetObject(target, true);
+      if (!obj || !patch) return;
+      Object.assign(obj, patch);
+    }
+
+    _buildPatchAndEval(target, rawPatch, offsetSec, baseDefaults, forceKeyframe) {
+      const obj = this._getTargetObject(target, false);
+      const base = baseDefaults || {
+        x: obj ? numOr(obj.x, 0.5) : 0.5,
+        y: obj ? numOr(obj.y, 0.5) : 0.5,
+        scale: obj ? numOr(obj.scale, target.type === "main" ? 1.0 : 0.45) : 1.0,
+        rotation: obj ? numOr(obj.rotation, 0.0) : 0.0,
+        opacity: obj ? numOr(obj.opacity, 1.0) : 1.0
+      };
+      const liveEval = {
+        x: rawPatch.x !== undefined ? rawPatch.x : base.x,
+        y: rawPatch.y !== undefined ? rawPatch.y : base.y,
+        scale: rawPatch.scale !== undefined ? rawPatch.scale : base.scale,
+        rotation: rawPatch.rotation !== undefined ? rawPatch.rotation : base.rotation,
+        opacity: rawPatch.opacity !== undefined ? rawPatch.opacity : base.opacity
+      };
+      const hasKfs = Boolean(
+        forceKeyframe || (obj && Array.isArray(obj.keyframes) && obj.keyframes.length > 0)
+      );
+      if (!hasKfs) {
+        return { patch: rawPatch, liveEval: liveEval };
+      }
+      const effOffset =
+        offsetSec !== undefined
+          ? offsetSec
+          : target.type === "main"
+            ? Math.max(0, Number(this.editedTime) || 0)
+            : clamp(
+                (Number(this.editedTime) || 0) - (obj ? numOr(obj.start_sec, 0) : 0),
+                0,
+                Math.max(0.05, obj ? numOr(obj.duration_sec, 0.05) : 0.05)
+              );
+      const updatedKfs = upsertKeyframeAtOffset(obj ? obj.keyframes : [], effOffset, rawPatch, base);
+      return { patch: { keyframes: updatedKfs }, liveEval: liveEval };
+    }
+
+    _queueLiveEmit(target, patch, liveEval) {
+      this._pendingLivePatch = { target: target, patch: patch, liveEval: liveEval };
       if (this._liveRafId !== null) return;
       this._liveRafId = window.requestAnimationFrame(() => {
         this._liveRafId = null;
         if (this._pendingLivePatch) {
           const item = this._pendingLivePatch;
           this._pendingLivePatch = null;
-          this.onTransformLive(item.target, item.patch);
+          this.onTransformLive(item.target, item.patch, item.liveEval);
         }
       });
     }
@@ -1512,6 +2716,9 @@
             startAngle: Math.atan2(pt.y - cy, pt.x - cx),
             startScale: selBox.currentScale || 1.0,
             startRotation: selBox.currentRotation !== undefined ? selBox.currentRotation : selBox.rotation || 0,
+            hasKeyframes: Boolean(selBox.hasKeyframes),
+            offsetSec: selBox.offsetSec,
+            baseDefaults: Object.assign({}, selBox.baseDefaults),
             lastPatch: null,
             badge: ""
           };
@@ -1524,6 +2731,30 @@
       if (!hit) {
         this.selected = null;
         this.onSelect(null);
+        this.render();
+        return;
+      }
+
+      if (hit.target.type === "caption") {
+        ev.preventDefault();
+        try {
+          this.canvas.setPointerCapture(ev.pointerId);
+        } catch (_e) {}
+        const rect = this.canvas.getBoundingClientRect();
+        const canvasW = Math.max(1, rect.width || this.displayW);
+        const canvasH = Math.max(1, rect.height || this.displayH);
+        this.dragState = {
+          pointerId: ev.pointerId,
+          mode: "caption_move",
+          target: hit.target,
+          startPt: pt,
+          startCanvasW: canvasW,
+          startCanvasH: canvasH,
+          startX: hit.currentX !== undefined ? hit.currentX : hit.cx / this.logicalW,
+          startY: hit.currentY !== undefined ? hit.currentY : hit.cy / this.logicalH,
+          lastPatch: null,
+          badge: ""
+        };
         this.render();
         return;
       }
@@ -1553,6 +2784,9 @@
         startCanvasH: canvasH,
         startX: hit.currentX !== undefined ? hit.currentX : hit.cx / this.logicalW,
         startY: hit.currentY !== undefined ? hit.currentY : hit.cy / this.logicalH,
+        hasKeyframes: Boolean(hit.hasKeyframes),
+        offsetSec: hit.offsetSec,
+        baseDefaults: Object.assign({}, hit.baseDefaults),
         lastPatch: null,
         badge: ""
       };
@@ -1574,7 +2808,32 @@
       this.snapGuides.y = false;
 
       let patch = null;
-      if (d.mode === "move") {
+      if (d.mode === "caption_move") {
+        const rect = this.canvas.getBoundingClientRect();
+        const cw = Math.max(1, rect.width || d.startCanvasW || this.displayW);
+        const ch = Math.max(1, rect.height || d.startCanvasH || this.displayH);
+        const dx = (pt.x - d.startPt.x) / cw;
+        const dy = (pt.y - d.startPt.y) / ch;
+        let nx = clamp(d.startX + dx, 0.04, 0.96);
+        let ny = clamp(d.startY + dy, 0.04, 0.96);
+        if (Math.abs(nx - 0.5) <= snapThreshold) {
+          nx = 0.5;
+          this.snapGuides.x = true;
+        }
+        if (Math.abs(ny - 0.5) <= snapThreshold) {
+          ny = 0.5;
+          this.snapGuides.y = true;
+        }
+        const cxPatch = { x_pos: round4(nx), y_pos: round4(ny) };
+        d.lastPatch = cxPatch;
+        d.badge = "Caption " + Math.round(nx * 100) + "%, " + Math.round(ny * 100) + "%";
+        if (this.project && this.project.caption_burn) {
+          this.project.caption_burn.x_pos = cxPatch.x_pos;
+          this.project.caption_burn.y_pos = cxPatch.y_pos;
+        }
+        this.render();
+        return;
+      } else if (d.mode === "move") {
         const rect = this.canvas.getBoundingClientRect();
         const cw = Math.max(1, rect.width || d.startCanvasW || this.displayW);
         const ch = Math.max(1, rect.height || d.startCanvasH || this.displayH);
@@ -1617,10 +2876,11 @@
       }
 
       if (patch) {
-        d.lastPatch = patch;
-        this._applyLocalPatch(d.target, patch);
+        const built = this._buildPatchAndEval(d.target, patch, d.offsetSec, d.baseDefaults, d.hasKeyframes);
+        d.lastPatch = built.patch;
+        this._applyLocalPatch(d.target, built.patch);
         this.render();
-        this._queueLiveEmit(d.target, patch);
+        this._queueLiveEmit(d.target, built.patch, built.liveEval);
       }
     }
 
@@ -1639,7 +2899,13 @@
         this._pendingLivePatch = null;
       }
       if (d.lastPatch) {
-        this.onTransformCommit(d.target, d.lastPatch);
+        if (d.mode === "caption_move") {
+          if (this.onCaptionCommit) {
+            this.onCaptionCommit({ x_pos: d.lastPatch.x_pos, y_pos: d.lastPatch.y_pos });
+          }
+        } else {
+          this.onTransformCommit(d.target, d.lastPatch);
+        }
       }
       this.render();
     }
@@ -1683,8 +2949,15 @@
     MOTION_PRESETS: MOTION_PRESETS,
     EASINGS: EASINGS,
     EASING_LABELS: EASING_LABELS,
+    CAPTION_FONTS: CAPTION_FONTS,
+    SAFE_ZONE_PROFILES: SAFE_ZONE_PROFILES,
+    resolveSafeZone: resolveSafeZone,
+    buildCaptionCues: buildCaptionCues,
+    findActiveCaptionCue: findActiveCaptionCue,
+    splitTextEmojiRuns: splitTextEmojiRuns,
     applyEasing: applyEasing,
     evaluateKeyframes: evaluateKeyframes,
+    upsertKeyframeAtOffset: upsertKeyframeAtOffset,
     evaluateMainTransform: evaluateMainTransform,
     evaluateClipState: evaluateClipState,
     VisualStageCompositor: VisualStageCompositor

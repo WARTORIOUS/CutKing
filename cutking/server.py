@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import atexit
 import json
+import math
 import mimetypes
 import os
 import re
@@ -18,12 +19,13 @@ from pathlib import Path
 from typing import Any, Iterator, Optional
 
 import numpy as np
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from cutking import (
+    captions,
     cuda_runtime,
     editor,
     exporter,
@@ -294,6 +296,10 @@ class CudaDownloadRequest(BaseModel):
 
 class CorrectWordRequest(BaseModel):
     word_id: int
+    text: str
+
+
+class WordTextPatchRequest(BaseModel):
     text: str
 
 
@@ -1199,6 +1205,39 @@ def _save_ui_prefs(path: Path, data: dict[str, Any]) -> dict[str, Any]:
     return merged
 
 
+_KEYFRAME_NUMERIC_KEYS = ("time_offset_sec", "x", "y", "scale", "rotation", "opacity")
+
+
+def _validate_keyframes_in_patch(patch: Optional[dict[str, Any]]) -> None:
+    if not isinstance(patch, dict) or "keyframes" not in patch or patch["keyframes"] is None:
+        return
+    kfs = patch["keyframes"]
+    if not isinstance(kfs, list):
+        raise HTTPException(status_code=400, detail="keyframes must be a list.")
+    for idx, kf in enumerate(kfs):
+        if not isinstance(kf, dict):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Keyframe at index {idx} must be a JSON object.",
+            )
+        for key in _KEYFRAME_NUMERIC_KEYS:
+            val = kf.get(key)
+            if val is None:
+                continue
+            try:
+                fval = float(val)
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Keyframe field '{key}' at index {idx} must be a finite number.",
+                ) from exc
+            if not math.isfinite(fval):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Keyframe field '{key}' at index {idx} must be a finite number.",
+                )
+
+
 def _ensure_source_not_overwritten(source_path: str, target_path: Path) -> None:
     try:
         if target_path.resolve() == Path(source_path).resolve():
@@ -1567,23 +1606,54 @@ def create_app(
         norm = _open_folder_cross_platform(folder)
         return {"path": norm}
 
+    # --- Captions Catalog ---
+
+    @app.get("/api/captions/catalog")
+    def api_captions_catalog() -> dict[str, Any]:
+        return captions.get_captions_catalog()
+
     # --- Sequence Settings, Main Video Transform & Caption Burn ---
 
     @app.patch("/api/sequence")
     def api_sequence_update(body: SequencePatchRequest) -> dict[str, Any]:
+        if body.main_video_transform is not None:
+            _validate_keyframes_in_patch(body.main_video_transform)
         with state.lock:
             project = _require_project(state)
-            if body.sequence is not None:
-                editor.update_sequence(project, body.sequence)
-            if body.main_video_transform is not None:
-                editor.update_main_video_transform(project, body.main_video_transform)
-            if body.main_video_linked is not None:
-                editor.set_main_video_linked(project, body.main_video_linked)
-            if body.caption_burn is not None:
-                editor.update_caption_burn(project, body.caption_burn)
+            editor.update_sequence_bundle(
+                project,
+                sequence=body.sequence,
+                main_video_transform=body.main_video_transform,
+                main_video_linked=body.main_video_linked,
+                caption_burn=body.caption_burn,
+            )
             return _serialize_project_payload(state, project)
 
     # --- Media Library ---
+
+    @app.post("/api/media/upload-drop")
+    async def api_media_upload_drop(file: UploadFile = File(...)) -> dict[str, Any]:
+        """Receive a browser-dropped file when OS full paths are hidden, saving safely for local import."""
+        raw_name = str(file.filename or "").replace("\\", "/").split("/")[-1]
+        safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_name).strip("._")
+        if not safe_name:
+            safe_name = "dropped_media.bin"
+        drop_dir = paths.user_data_dir() / "dropped_media"
+        drop_dir.mkdir(parents=True, exist_ok=True)
+        dest = drop_dir / f"{uuid.uuid4().hex[:8]}_{safe_name}"
+        try:
+            with dest.open("wb") as fh:
+                while True:
+                    chunk = await file.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+        except Exception as exc:
+            dest.unlink(missing_ok=True)
+            raise HTTPException(status_code=500, detail=f"Failed to save dropped file: {exc}") from exc
+        finally:
+            await file.close()
+        return {"path": str(dest.resolve()), "filename": safe_name}
 
     @app.get("/api/media-library")
     def api_media_library_list() -> dict[str, Any]:
@@ -1906,6 +1976,7 @@ def create_app(
         patch = await request.json()
         if not isinstance(patch, dict):
             raise HTTPException(status_code=400, detail="Patch payload must be a JSON object.")
+        _validate_keyframes_in_patch(patch)
         with state.lock:
             project = _require_project(state)
             updated = editor.update_visual_clip(project, layer_id, clip_id, patch)
@@ -2649,6 +2720,17 @@ def create_app(
             updated = editor.correct_word(project, body.word_id, body.text)
             if updated is None:
                 raise HTTPException(status_code=404, detail=f"Word not found: {body.word_id}")
+            return _serialize_project_payload(state, project)
+
+    @app.patch("/api/words/{word_id}")
+    def api_words_patch(word_id: int, body: WordTextPatchRequest) -> dict[str, Any]:
+        if not body.text.strip():
+            raise HTTPException(status_code=400, detail="Replacement text cannot be empty.")
+        with state.lock:
+            project = _require_project(state)
+            updated = editor.correct_word(project, word_id, body.text)
+            if updated is None:
+                raise HTTPException(status_code=404, detail=f"Word not found: {word_id}")
             return _serialize_project_payload(state, project)
 
     @app.post("/api/edit/undo")

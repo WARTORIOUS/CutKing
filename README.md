@@ -5,7 +5,7 @@
   <p><strong>Free, calm, offline video editing — edit talking-head videos simply by editing their transcript.</strong></p>
 
   <p>
-    <a href="https://github.com/WARTORIOUS/CutKing/releases/latest"><strong>⬇ Download CutKing v3.0.0</strong></a> ·
+    <a href="https://github.com/WARTORIOUS/CutKing/releases/latest"><strong>⬇ Download CutKing v3.1.0</strong></a> ·
     <a href="https://www.dwbeck.com/blog/cutking.html">Website Guide</a> ·
     <a href="THIRD_PARTY_NOTICES.md">Third-Party Notices</a> ·
     <a href="https://www.paypal.me/dwbeck">Buy Me a Coffee</a>
@@ -26,9 +26,9 @@ Grab the latest ready-to-use files from **[GitHub Releases](https://github.com/W
 
 | Platform | Recommended File | Portable / Archive |
 | --- | --- | --- |
-| **Windows 10/11 (64-bit)** | `CutKing-Setup-v3.0.0-win64.exe` (installer with Start Menu folder) | `CutKing-v3.0.0-win64-portable.zip` (unzip & run) |
-| **macOS (Apple Silicon)** | `CutKing-v3.0.0-macos-arm64.zip` (contains `CutKing.app`) | Included in the same ZIP |
-| **Linux (64-bit)** | `CutKing-v3.0.0-linux-x64.tar.gz` | `CutKing-v3.0.0-linux-x64.zip` |
+| **Windows 10/11 (64-bit)** | `CutKing-Setup-v3.1.0-win64.exe` (installer with Start Menu folder) | `CutKing-v3.1.0-win64-portable.zip` (unzip & run) |
+| **macOS (Apple Silicon)** | `CutKing-v3.1.0-macos-arm64.zip` (contains `CutKing.app`) | Included in the same ZIP |
+| **Linux (64-bit)** | `CutKing-v3.1.0-linux-x64.tar.gz` | `CutKing-v3.1.0-linux-x64.zip` |
 
 > **First-launch notes (because these free builds are unsigned):**
 > - **Windows:** If Microsoft Defender SmartScreen shows a blue box, click **More info → Run anyway**.
@@ -38,7 +38,22 @@ Grab the latest ready-to-use files from **[GitHub Releases](https://github.com/W
 
 ---
 
-## What's New in v3.0.0 — Visual Editing Studio
+## What's New in v3.1.0 — World-Class Captions Studio, Full-Colour Emojis & Safe Zones
+
+Make captions look sharp everywhere — from YouTube Shorts, TikTok, and Reels to full 16:9 widescreen videos — without leaving CutKing:
+
+<p align="center">
+  <img src="docs/images/cutking-captions-studio.png" alt="CutKing v3.1.0 Captions Studio showing 16 look presets, Shorts Safe Zones overlay, and amber overlap warning banner" width="880">
+</p>
+
+- **16 ready-made caption looks** — Switch instantly between *Hormozi*, *Beast*, *Minimal*, *Clean*, *Karaoke*, *Pop Pill*, *Neon*, *Marker*, *Rapid 1-Word*, *Blocks*, *Loud*, *Modern*, *Outline*, *Ribbon*, *Slant*, and *Stripe* inside calm, expandable menus.
+- **Phrases or One-Word (`Rapid`) captions** — Choose classic phrase lines or high-energy one-word-at-a-time captions, pick **Colour**, **Pill**, or **None** for spoken-word highlights, and add smooth **7-style word animations** (*Fade In*, *Slide Up*, *Pop*, *Zoom In*, *Blur Rise*, *Blur Grow*).
+- **Real full-colour emojis on export** — Emojis in both burned-in captions and title cards (`🔥`, `❤️`, `👑`, `😂`, `🚀`, `✨` and more) now render in **full colour** inside your exported MP4 instead of disappearing or showing blank `[]` boxes, with a one-click **Quick Emoji Bar** for fast edits.
+- **Drag straight onto the video** — Position captions directly on the preview monitor with centre-snap guides, or fine-tune font, size, outline, glow, shadow, line spacing, and background box style (`Pill`, `Ribbon`, `Slant`, `Stripe`).
+- **Platform Safe Zones & live warnings** — Toggle **Safe Zones** in the preview bar to see exactly where **TikTok** (including its stepped right edge), **Instagram/Facebook Reels**, **YouTube Shorts**, and **16:9 landscape** player controls sit. Get a clear warning banner when text enters a covered area and fix it in one click with **Fit in Safe Zone**.
+- **Desktop drag-and-drop & smoother tweening** — Drag videos, images, or audio straight from your desktop into CutKing (automatically imports into your Media Library when editing an existing video), with smoother keyframe motion paths and diamond nodes.
+
+## Earlier Highlights (v3.0.0 — Visual Editing Studio)
 
 CutKing now gives you **two calm ways to edit inside one free offline app**: start in **Text Editing** to trim pauses and filler words like editing a document, then switch to **Visual Editing** (top-left **`View ▾`** menu) to finish your video with stickers, titles, overlays, music, and Shorts framing — zero subscriptions required.
 

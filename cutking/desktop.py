@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import inspect
+import json
 import signal
 import socket
 import subprocess
@@ -492,16 +493,61 @@ def _run_native(host: str, port: int, initial_open: Optional[str]) -> int:
                 _close_splash()
                 server.should_exit = True
 
-            def _on_ready() -> None:
+            native_drop_attached = False
+
+            def _on_native_drop(event: Any) -> None:
+                try:
+                    dt = (event or {}).get("dataTransfer") if isinstance(event, dict) else None
+                    files = (dt or {}).get("files") if isinstance(dt, dict) else None
+                    if not isinstance(files, list):
+                        return
+                    dropped_paths = [
+                        str(f["pywebviewFullPath"])
+                        for f in files
+                        if isinstance(f, dict) and f.get("pywebviewFullPath")
+                    ]
+                    if dropped_paths and window is not None:
+                        payload_js = json.dumps(dropped_paths)
+                        window.evaluate_js(
+                            f"window.CutKingHandleNativeDrop && window.CutKingHandleNativeDrop({payload_js})"
+                        )
+                except Exception:
+                    pass
+
+            def _attach_native_drop() -> None:
+                nonlocal native_drop_attached
+                if native_drop_attached or window is None:
+                    return
+                try:
+                    from webview.dom import DOMEventHandler  # type: ignore[import-untyped]
+
+                    dom = getattr(window, "dom", None)
+                    doc = getattr(dom, "document", None) if dom is not None else None
+                    if doc is not None and hasattr(doc, "events") and hasattr(doc.events, "drop"):
+                        doc.events.drop += DOMEventHandler(
+                            _on_native_drop,
+                            prevent_default=False,
+                            stop_propagation=False,
+                        )
+                        native_drop_attached = True
+                        window.evaluate_js("window.__cutkingNativeDropReady = true;")
+                except Exception:
+                    pass
+
+            def _on_loaded() -> None:
+                _close_splash()
+                _attach_native_drop()
+
+            def _on_shown() -> None:
                 _close_splash()
 
             if window is not None and hasattr(window, "events"):
                 if hasattr(window.events, "closed"):
                     window.events.closed += _on_closed
                 if hasattr(window.events, "loaded"):
-                    window.events.loaded += _on_ready
+                    window.events.loaded += _on_loaded
                 if hasattr(window.events, "shown"):
-                    window.events.shown += _on_ready
+                    window.events.shown += _on_shown
 
             start_kwargs: dict[str, Any] = {"debug": False}
             try:

@@ -180,9 +180,8 @@ def apply_easing(u: float, easing: str) -> float:
 
 
 def _kf_val(kf: Any, key: str, default: float) -> float:
-    if isinstance(kf, dict):
-        return float(kf.get(key, default))
-    return float(getattr(kf, key, default))
+    val = kf.get(key, default) if isinstance(kf, dict) else getattr(kf, key, default)
+    return float(default if val is None else val)
 
 
 def _kf_str(kf: Any, key: str, default: str) -> str:
@@ -278,7 +277,7 @@ def evaluate_clip_state(clip: Any, t_edited: float) -> Optional[dict[str, Any]]:
     start = float(getattr(clip, "start_sec", 0.0))
     dur = float(getattr(clip, "duration_sec", 0.0))
     t = float(t_edited)
-    if dur <= 0.0 or t < start or t > start + dur:
+    if dur <= 0.0 or t < start - 1e-6 or t > start + dur + 1e-6:
         return None
 
     local_t = _clamp(t - start, 0.0, dur)
@@ -643,6 +642,30 @@ def _fit_dimensions(src_w: int, src_h: int, dst_w: int, dst_h: int, mode: str) -
     return (max(1, int(round(src_w * ratio))), max(1, int(round(src_h * ratio))))
 
 
+def _render_blur_fill_background(src_img: Any, out_w: int, out_h: int) -> Any:
+    """Render stationary blurred cover background matching visual_stage.js blur_fill."""
+    from PIL import Image, ImageEnhance, ImageFilter
+
+    sw, sh = src_img.size
+    bleed = 1.08
+    bw, bh = _fit_dimensions(sw, sh, out_w, out_h, "fill")
+    bw = max(out_w, int(round(bw * bleed)))
+    bh = max(out_h, int(round(bh * bleed)))
+    bg_cover = src_img.resize((bw, bh), Image.Resampling.BILINEAR)
+    left = (bw - out_w) // 2
+    top = (bh - out_h) // 2
+    bg_crop = bg_cover.crop((left, top, left + out_w, top + out_h))
+    # Downscale 4x with radius=6 GaussianBlur (~24px logical blur) + subtle saturate(1.15)
+    tiny_w = max(16, out_w // 4)
+    tiny_h = max(16, out_h // 4)
+    bg_small = bg_crop.resize((tiny_w, tiny_h), Image.Resampling.BILINEAR)
+    bg_small = bg_small.filter(ImageFilter.GaussianBlur(radius=6))
+    bg = bg_small.resize((out_w, out_h), Image.Resampling.BILINEAR)
+    bg = ImageEnhance.Color(bg).enhance(1.15)
+    dark = Image.new("RGB", (out_w, out_h), (0, 0, 0))
+    return Image.blend(bg, dark, 0.12)
+
+
 def _render_base_v1(
     src_img: Any,
     out_w: int,
@@ -651,7 +674,7 @@ def _render_base_v1(
     bg_rgb: tuple[int, int, int],
 ) -> Any:
     """Render source V1 RGB frame onto (out_w, out_h) RGB canvas according to fit_mode."""
-    from PIL import Image, ImageFilter
+    from PIL import Image
 
     sw, sh = src_img.size
     if fit_mode == "fit" and sw == out_w and sh == out_h:
@@ -670,21 +693,8 @@ def _render_base_v1(
         return resized.crop((left, top, left + out_w, top + out_h))
 
     if fit_mode == "blur_fill":
-        # Blurred cover background (downscaled 4x for speed and silky bokeh) + sharp centered fit foreground.
-        bw, bh = _fit_dimensions(sw, sh, out_w, out_h, "fill")
-        bg_cover = src_img.resize((bw, bh), Image.Resampling.BILINEAR)
-        left = (bw - out_w) // 2
-        top = (bh - out_h) // 2
-        bg_crop = bg_cover.crop((left, top, left + out_w, top + out_h))
-        tiny_w = max(16, out_w // 4)
-        tiny_h = max(16, out_h // 4)
-        bg_small = bg_crop.resize((tiny_w, tiny_h), Image.Resampling.BILINEAR)
-        bg_small = bg_small.filter(ImageFilter.GaussianBlur(radius=8))
-        bg = bg_small.resize((out_w, out_h), Image.Resampling.BILINEAR)
-        # Subtle darkening so foreground stands out cleanly.
-        dark = Image.new("RGB", (out_w, out_h), (0, 0, 0))
-        bg = Image.blend(bg, dark, 0.14)
-
+        # Stationary blurred cover background + sharp centered fit foreground.
+        bg = _render_blur_fill_background(src_img, out_w, out_h)
         fw, fh = _fit_dimensions(sw, sh, out_w, out_h, "fit")
         fg = src_img.resize((fw, fh), Image.Resampling.LANCZOS) if (fw, fh) != (sw, sh) else src_img
         bg.paste(fg, ((out_w - fw) // 2, (out_h - fh) // 2))
@@ -739,6 +749,35 @@ def _apply_main_transform(
 
     if is_geom_default and is_color_default:
         return _render_base_v1(src_img, out_w, out_h, fit_mode, bg_rgb).convert("RGBA")
+
+    if fit_mode == "blur_fill":
+        # Keep blurred cover background stationary filling the entire canvas while transforming
+        # only the sharp fit foreground (exact parity with visual_stage.js).
+        canvas = _render_blur_fill_background(src_img, out_w, out_h).convert("RGBA")
+        sw, sh = src_img.size
+        fw, fh = _fit_dimensions(sw, sh, out_w, out_h, "fit")
+        fg_rgb = src_img.resize((fw, fh), Image.Resampling.LANCZOS) if (fw, fh) != (sw, sh) else src_img
+        if not is_color_default:
+            fg_rgb = _apply_color_adjust(fg_rgb, state["brightness"], state["contrast"], state["saturation"])
+        if state["flip_h"]:
+            fg_rgb = fg_rgb.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+        if state["flip_v"]:
+            fg_rgb = fg_rgb.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+        fg = fg_rgb.convert("RGBA")
+        if abs(state["scale"] - 1.0) > 1e-3:
+            nw = max(1, int(round(fw * state["scale"])))
+            nh = max(1, int(round(fh * state["scale"])))
+            fg = fg.resize((nw, nh), Image.Resampling.LANCZOS)
+        if abs(state["rotation"]) > 1e-2:
+            fg = fg.rotate(-state["rotation"], resample=Image.Resampling.BICUBIC, expand=True)
+        if state["opacity"] < 0.999:
+            r, g, b, a = fg.split()
+            a = a.point(lambda p: int(round(p * state["opacity"])))
+            fg = Image.merge("RGBA", (r, g, b, a))
+        cx = int(round(state["x"] * out_w))
+        cy = int(round(state["y"] * out_h))
+        _alpha_composite_centered(canvas, fg, cx, cy)
+        return canvas
 
     base = _render_base_v1(src_img, out_w, out_h, fit_mode, bg_rgb)
     if not is_color_default:
@@ -854,7 +893,9 @@ def _alpha_composite_centered(canvas: Any, overlay: Any, cx: int, cy: int) -> No
         canvas.alpha_composite(cropped, (max(0, dst_x), max(0, dst_y)))
 
 
-def _wrap_text_lines(draw: Any, text: str, font: Any, max_width: int) -> list[str]:
+def _wrap_text_lines(draw: Any, text: str, font: Any, max_width: int, emoji_px: Optional[int] = None) -> list[str]:
+    from cutking.captions import measure_rich_text
+
     lines: list[str] = []
     for para in str(text or "").splitlines() or [""]:
         words = para.split()
@@ -864,8 +905,8 @@ def _wrap_text_lines(draw: Any, text: str, font: Any, max_width: int) -> list[st
         cur = words[0]
         for word in words[1:]:
             test = f"{cur} {word}"
-            bbox = draw.textbbox((0, 0), test, font=font)
-            if (bbox[2] - bbox[0]) <= max_width:
+            tw, _ = measure_rich_text(draw, test, font, emoji_px=emoji_px)
+            if tw <= max_width:
                 cur = test
             else:
                 lines.append(cur)
@@ -875,8 +916,9 @@ def _wrap_text_lines(draw: Any, text: str, font: Any, max_width: int) -> list[st
 
 
 def _render_text_banner(clip: Any, out_w: int, out_h: int) -> Any:
-    """Render a crisp anti-aliased RGBA rounded-pill text overlay."""
+    """Render a crisp anti-aliased RGBA rounded-pill text overlay with full-colour emojis."""
     from PIL import Image, ImageDraw
+    from cutking.captions import draw_rich_text, measure_rich_text
 
     style = getattr(clip, "text_style", None) or {}
     text = str(getattr(clip, "text_content", "") or getattr(clip, "name", "") or "Text").strip() or "Text"
@@ -892,14 +934,15 @@ def _render_text_banner(clip: Any, out_w: int, out_h: int) -> Any:
     radius = max(0, int(round(float(style.get("border_radius", 14)) * res_scale)))
 
     font = _load_font(font_size, bold=bold)
+    em_px = max(10, int(round(font_size * 0.96)))
     probe = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
     pdraw = ImageDraw.Draw(probe)
     max_text_w = max(80, int(out_w * 0.86))
-    lines = _wrap_text_lines(pdraw, text, font, max_text_w)
+    lines = _wrap_text_lines(pdraw, text, font, max_text_w, emoji_px=em_px)
 
-    line_boxes = [pdraw.textbbox((0, 0), ln if ln else " ", font=font) for ln in lines]
-    line_widths = [b[2] - b[0] for b in line_boxes]
-    line_heights = [max(font_size, b[3] - b[1]) for b in line_boxes]
+    line_sizes = [measure_rich_text(pdraw, ln if ln else " ", font, emoji_px=em_px) for ln in lines]
+    line_widths = [sz[0] for sz in line_sizes]
+    line_heights = [max(font_size, sz[1]) for sz in line_sizes]
     line_gap = max(4, int(round(font_size * 0.22)))
 
     pad_x = max(12, int(round(font_size * 0.52)))
@@ -916,19 +959,19 @@ def _render_text_banner(clip: Any, out_w: int, out_h: int) -> Any:
         bg_alpha = int(round(bg_opacity * 255))
         draw.rounded_rectangle(
             [0, 0, img_w - 1, img_h - 1],
-            radius=min(radius, img_h // 2),
+            radius=min(radius, img_w // 2, img_h // 2),
             fill=(*bg_color, bg_alpha),
         )
 
     y_cur = pad_y
-    for ln, b, lw, lh in zip(lines, line_boxes, line_widths, line_heights):
+    for ln, lw, lh in zip(lines, line_widths, line_heights):
         if align == "left":
-            x_cur = pad_x - b[0]
+            x_cur = pad_x
         elif align == "right":
-            x_cur = img_w - pad_x - lw - b[0]
+            x_cur = img_w - pad_x - lw
         else:
-            x_cur = (img_w - lw) // 2 - b[0]
-        draw.text((x_cur, y_cur - b[1]), ln, font=font, fill=(*color, 255))
+            x_cur = (img_w - lw) // 2
+        draw_rich_text(img, x_cur, y_cur, ln, font, (*color, 255), emoji_px=em_px)
         y_cur += lh + line_gap
 
     return img
@@ -1081,9 +1124,10 @@ def _render_caption_pill(
     draw = ImageDraw.Draw(img)
 
     if bg_opacity > 0.01:
+        pill_radius = min(max(4, int(round(12 * res_scale))), pill_h // 2)
         draw.rounded_rectangle(
             [0, 0, pill_w - 1, pill_h - 1],
-            radius=min(14, pill_h // 2),
+            radius=pill_radius,
             fill=(*bg_rgb, int(round(bg_opacity * 255))),
         )
 
@@ -1167,16 +1211,30 @@ def render_visual_composition(
                 if img is not None:
                     static_cache[cid] = img
 
-    # Caption cues
+    # Caption cues (v3.1 styled kinetic captions engine)
+    from cutking.captions import (
+        build_caption_cues,
+        find_active_caption_cue,
+        render_caption_overlay,
+    )
+    from cutking.editor import _retimed_words
+
     cb_cfg = getattr(project, "caption_burn", None)
     caption_enabled = bool(cb_cfg is not None and getattr(cb_cfg, "enabled", False))
+    caption_motion = str(getattr(cb_cfg, "motion", "none") or "none").strip().lower() if caption_enabled else "none"
     caption_cues = (
-        _build_caption_cues(project, int(getattr(cb_cfg, "max_words_per_cue", 6) or 6))
+        build_caption_cues(
+            _retimed_words(project),
+            mode=str(getattr(cb_cfg, "mode", "phrases") or "phrases"),
+            max_words=int(getattr(cb_cfg, "max_words_per_cue", 5) or 5),
+        )
         if caption_enabled
         else []
     )
-    last_caption_key: Optional[tuple[int, int]] = None
+    last_caption_key: Optional[tuple[int, int, int]] = None
     last_caption_img: Any = None
+    last_caption_cx = out_w // 2
+    last_caption_cy = int(round(out_h * 0.80))
 
     # Open decoder pipe for V1 (if source has video)
     dec_proc: Optional[subprocess.Popen[bytes]] = None
@@ -1344,8 +1402,9 @@ def render_visual_composition(
                         ov = ov.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
                     if state["flip_v"]:
                         ov = ov.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
-                    if state["blur_px"] > 0.3:
-                        ov = ov.filter(ImageFilter.GaussianBlur(radius=min(30.0, state["blur_px"])))
+                    if state["blur_px"] > 0.15:
+                        scaled_blur = min(40.0, state["blur_px"] * (out_h / 720.0))
+                        ov = ov.filter(ImageFilter.GaussianBlur(radius=scaled_blur))
                     if state["dip_black_alpha"] > 0.004:
                         ov = _apply_dip_tint(ov, (0, 0, 0), state["dip_black_alpha"])
                     if state["dip_white_alpha"] > 0.004:
@@ -1375,19 +1434,24 @@ def render_visual_composition(
                 reader = video_readers.pop(rid)
                 reader.close()
 
-            # 3) Burned-in kinetic captions
+            # 3) Burned-in kinetic captions (v3.1 engine)
             if caption_cues:
-                ci, wi = _find_active_caption_cue(caption_cues, t_edited)
+                ci, wi, w_prog = find_active_caption_cue(caption_cues, t_edited)
                 if ci is not None and wi is not None:
-                    ckey = (ci, wi)
+                    if caption_motion == "none":
+                        p_step = 30
+                        q_prog = 1.0
+                    else:
+                        p_step = int(round(_clamp(w_prog, 0.0, 1.0) * 30.0))
+                        q_prog = p_step / 30.0
+                    ckey = (ci, wi, p_step)
                     if ckey != last_caption_key:
-                        last_caption_img = _render_caption_pill(
-                            caption_cues[ci], wi, cb_cfg, out_w, out_h
+                        last_caption_img, last_caption_cx, last_caption_cy = render_caption_overlay(
+                            caption_cues[ci], wi, q_prog, cb_cfg, out_w, out_h
                         )
                         last_caption_key = ckey
                     if last_caption_img is not None:
-                        cy = int(round(_clamp(float(getattr(cb_cfg, "y_pos", 0.86)), 0.08, 0.96) * out_h))
-                        _alpha_composite_centered(canvas, last_caption_img, out_w // 2, cy)
+                        _alpha_composite_centered(canvas, last_caption_img, last_caption_cx, last_caption_cy)
 
             out_rgb = canvas.convert("RGB")
             try:

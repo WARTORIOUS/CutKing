@@ -59,6 +59,30 @@
     return s.toFixed(1) + "s";
   }
 
+  function formatEasingLabel(easing) {
+    const e = String(easing || "ease_in_out").trim().toLowerCase();
+    if (e === "ease_in_out") return "ease in/out";
+    if (e === "ease_in") return "ease in";
+    if (e === "ease_out") return "ease out";
+    if (e === "bounce") return "bounce";
+    return "linear";
+  }
+
+  function isInternalAssetDrag(ev) {
+    const dt = ev && ev.dataTransfer;
+    if (!dt) return false;
+    const types = Array.prototype.slice.call(dt.types || []);
+    if (types.indexOf("application/x-cutking-asset") !== -1) return true;
+    if (types.indexOf("Files") !== -1) return false;
+    return true;
+  }
+
+  function kfLeftCss(kfOffset, dur) {
+    const safeDur = Math.max(0.05, Number(dur) || 0.05);
+    const pct = clamp((Number(kfOffset) || 0) / safeDur * 100, 0, 100);
+    return "max(5px, min(calc(100% - 5px), " + pct + "%))";
+  }
+
   function kindIcon(kind) {
     const k = String(kind || "image").toLowerCase();
     if (k === "video") return "🎬";
@@ -115,7 +139,10 @@
       ".vt-lane-row.is-main { background: var(--surface-2, #ede8dc); }",
       ".vt-main-bar { position: absolute; top: 5px; bottom: 5px; border-radius: 6px; border: 1.5px solid var(--accent, #5e3a99); background: linear-gradient(90deg, rgba(94,58,153,0.22), rgba(94,58,153,0.14)); display: flex; align-items: center; padding: 0 8px; gap: 6px; font-size: 11px; font-weight: 600; color: var(--text, #222); cursor: pointer; overflow: hidden; white-space: nowrap; }",
       ".vt-main-bar.is-selected { box-shadow: 0 0 0 2px var(--accent, #5e3a99); background: linear-gradient(90deg, rgba(94,58,153,0.34), rgba(94,58,153,0.20)); }",
-      ".vt-drop-line { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent, #5e3a99); pointer-events: none; z-index: 12; }",
+      ".vt-drop-line { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent, #5e3a99); transform: translateX(-50%); box-shadow: 0 0 6px var(--accent, #5e3a99); pointer-events: none; z-index: 16; }",
+      ".vt-drop-line::before, .vt-drop-line::after { content: ''; position: absolute; left: 50%; width: 7px; height: 7px; background: var(--accent, #5e3a99); border: 1px solid #fff; border-radius: 50%; transform: translateX(-50%); box-sizing: border-box; }",
+      ".vt-drop-line::before { top: 0; }",
+      ".vt-drop-line::after { bottom: 0; }",
       ".vt-playhead { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--wave-playhead, #5e3a99); pointer-events: none; z-index: 15; transform: translateX(-1px); }",
       ".vt-clip { position: absolute; top: 4px; bottom: 4px; min-width: 24px; border-radius: 6px; border: 1.5px solid #7C3AED; background: rgba(124,58,237,0.22); color: var(--text, #1f1b24); display: flex; align-items: center; padding: 0 9px; gap: 5px; cursor: grab; overflow: hidden; box-sizing: border-box; z-index: 4; transition: box-shadow 80ms ease; user-select: none; touch-action: none; }",
       ".vt-clip:hover { z-index: 6; }",
@@ -131,6 +158,7 @@
       ".vt-clip-link { pointer-events: auto; border: none; background: rgba(0,0,0,0.16); color: inherit; border-radius: 3px; font-size: 10px; padding: 1px 3px; cursor: pointer; flex: 0 0 auto; line-height: 1.1; }",
       ".vt-clip-link:hover { background: rgba(0,0,0,0.32); }",
       ".vt-trim-handle { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; z-index: 10; border-radius: 4px; touch-action: none; }",
+      ".vt-clip.is-compact .vt-trim-handle { width: 6px; }",
       ".vt-trim-left { left: 0; }",
       ".vt-trim-right { right: 0; }",
       ".vt-trim-handle::after { content: ''; position: absolute; top: 7px; bottom: 7px; width: 2.5px; border-radius: 2px; background: rgba(255,255,255,0.82); left: 50%; transform: translateX(-50%); opacity: 0; transition: opacity 100ms ease; box-shadow: 0 0 2px rgba(0,0,0,0.55); }",
@@ -138,7 +166,9 @@
       ".vt-tr-dot { position: absolute; top: 3px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent, #a78bfa); border: 1px solid #fff; pointer-events: none; z-index: 7; opacity: 0.92; }",
       ".vt-tr-dot-in { left: 3px; }",
       ".vt-tr-dot-out { right: 3px; }",
-      ".vt-kf-diamond { position: absolute; bottom: -2px; width: 8px; height: 8px; background: #facc15; border: 1px solid #1e1b24; transform: translateX(-50%) rotate(45deg); z-index: 11; pointer-events: none; box-shadow: 0 1px 2px rgba(0,0,0,0.35); }",
+      ".vt-kf-diamond { position: absolute; bottom: 2px; width: 9px; height: 9px; background: #facc15; border: 1.5px solid #1e1b24; transform: translateX(-50%) rotate(45deg); z-index: 12; pointer-events: auto; cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,0.4); box-sizing: border-box; transition: transform 90ms ease, background-color 90ms ease, box-shadow 90ms ease; }",
+      ".vt-kf-diamond:hover { transform: translateX(-50%) rotate(45deg) scale(1.38); background: #fde047; border-color: #111; box-shadow: 0 0 0 2px rgba(250,204,21,0.45), 0 2px 6px rgba(0,0,0,0.45); z-index: 14; }",
+      ".vt-kf-diamond:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }",
       ".vt-empty-hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 10.5px; color: var(--text-soft, #777); pointer-events: none; opacity: 0.72; }",
       ".vt-ctx-menu { position: fixed; z-index: 420; min-width: 168px; background: var(--surface, #fcfbf6); border: 1px solid var(--border-strong, #c8bfa9); border-radius: 8px; box-shadow: var(--shadow, 0 8px 28px rgba(0,0,0,0.22)); padding: 4px; display: flex; flex-direction: column; gap: 1px; }",
       ".vt-ctx-item { border: none; background: transparent; color: var(--text, #222); font-size: 12px; font-weight: 500; text-align: left; padding: 6px 10px; border-radius: 5px; cursor: pointer; display: flex; align-items: center; gap: 7px; }",
@@ -361,6 +391,7 @@
 
       this._playheadEls = [];
       this._laneEls = new Map(); // layerId -> laneEl
+      this._dropClearFns = [];
       this._drag = null;
       this._pendingRender = null;
       this._ctxMenuEl = null;
@@ -370,12 +401,30 @@
           this._closeContextMenu();
         }
       };
+      this._onClearAllDrops = () => {
+        this._clearAllDropVisuals();
+      };
+      this._onKeyDownDrag = (ev) => {
+        if (ev.key === "Escape" && this._drag) {
+          this._cancelDrag();
+        }
+      };
+      this._onWindowBlur = () => {
+        if (this._drag) {
+          this._finishDrag(this._drag.pointerId);
+        }
+        this._clearAllDropVisuals();
+      };
       this._onPointerMove = this._handleDragMove.bind(this);
       this._onPointerUp = this._handleDragEnd.bind(this);
       document.addEventListener("pointermove", this._onPointerMove);
       document.addEventListener("pointerup", this._onPointerUp);
       document.addEventListener("pointercancel", this._onPointerUp);
       document.addEventListener("mousedown", this._onDocClickCtx);
+      document.addEventListener("dragend", this._onClearAllDrops);
+      document.addEventListener("drop", this._onClearAllDrops);
+      document.addEventListener("keydown", this._onKeyDownDrag);
+      window.addEventListener("blur", this._onWindowBlur);
     }
 
     _call(name) {
@@ -733,23 +782,27 @@
         lane.appendChild(hint);
       }
 
-      // Asset drag & drop handlers
+      // Asset drag & drop handlers (internal assets: stickers, images, videos, titles)
       let dropLine = null;
+      let dragDepth = 0;
       const clearDropVisual = () => {
+        dragDepth = 0;
         lane.classList.remove("is-drop-target");
         if (dropLine && dropLine.parentNode) {
           dropLine.parentNode.removeChild(dropLine);
         }
         dropLine = null;
       };
-      lane.addEventListener("dragover", (ev) => {
-        if (layer.locked) return;
-        ev.preventDefault();
-        if (ev.dataTransfer) {
-          ev.dataTransfer.dropEffect = "copy";
+      this._dropClearFns.push(clearDropVisual);
+
+      const showDropVisual = (clientX) => {
+        for (let f = 0; f < this._dropClearFns.length; f += 1) {
+          if (this._dropClearFns[f] !== clearDropVisual) {
+            this._dropClearFns[f]();
+          }
         }
         lane.classList.add("is-drop-target");
-        const rawT = this._pxToTime(lane, ev.clientX);
+        const rawT = this._pxToTime(lane, clientX);
         const snapT = this._maybeSnap(rawT);
         if (!dropLine) {
           dropLine = document.createElement("div");
@@ -757,15 +810,41 @@
           lane.appendChild(dropLine);
         }
         dropLine.style.left = clamp(this._timeToPct(snapT), 0, 100) + "%";
+      };
+
+      lane.addEventListener("dragenter", (ev) => {
+        if (!isInternalAssetDrag(ev)) return;
+        if (layer.locked) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        dragDepth += 1;
+        showDropVisual(ev.clientX);
+      });
+      lane.addEventListener("dragover", (ev) => {
+        if (!isInternalAssetDrag(ev)) return;
+        if (layer.locked) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (ev.dataTransfer) {
+          ev.dataTransfer.dropEffect = "copy";
+        }
+        showDropVisual(ev.clientX);
       });
       lane.addEventListener("dragleave", (ev) => {
-        if (!lane.contains(ev.relatedTarget)) {
+        if (!isInternalAssetDrag(ev)) return;
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0 || (ev.relatedTarget && !lane.contains(ev.relatedTarget))) {
           clearDropVisual();
         }
       });
       lane.addEventListener("drop", (ev) => {
-        if (layer.locked) return;
+        if (!isInternalAssetDrag(ev)) return;
+        if (layer.locked) {
+          clearDropVisual();
+          return;
+        }
         ev.preventDefault();
+        ev.stopPropagation();
         const startSec = round3(this._maybeSnap(this._pxToTime(lane, ev.clientX)));
         clearDropVisual();
         this._call("onDropAsset", layer.id, ev.dataTransfer, startSec);
@@ -810,11 +889,15 @@
         this.selected.layerId === layer.id &&
         this.selected.clipId === clip.id;
 
+      const estLaneW = (lane && lane.clientWidth) || (this.lanesEl && this.lanesEl.clientWidth) || 0;
+      const estClipPx = estLaneW > 0 ? ((rightPct - leftPct) / 100) * estLaneW : 999;
+
       const el = document.createElement("div");
       el.className =
         "vt-clip" +
         (isSelected ? " is-selected" : "") +
-        (layer.locked ? " is-locked" : "");
+        (layer.locked ? " is-locked" : "") +
+        (estClipPx < 44 ? " is-compact" : "");
       el.dataset.clipId = clip.id;
       el.dataset.layerId = layer.id;
       el.style.left = leftPct + "%";
@@ -891,14 +974,30 @@
         el.appendChild(outDot);
       }
 
-      // Keyframe diamonds (◆)
+      // Keyframe diamonds (◆) — clickable to jump playhead to exact keyframe
       const kfs = Array.isArray(clip.keyframes) ? clip.keyframes : [];
       for (let k = 0; k < kfs.length; k += 1) {
-        const kfOffset = clamp(Number(kfs[k].time_offset_sec) || 0, 0, dur);
+        const kfOffset = round3(clamp(Number(kfs[k].time_offset_sec) || 0, 0, dur));
+        const easingLabel = formatEasingLabel(kfs[k].easing);
         const diamond = document.createElement("span");
         diamond.className = "vt-kf-diamond";
-        diamond.style.left = (kfOffset / dur) * 100 + "%";
-        diamond.title = "Keyframe @ " + kfOffset.toFixed(2) + "s";
+        diamond.style.left = kfLeftCss(kfOffset, dur);
+        diamond.dataset.kfOffset = String(kfOffset);
+        diamond.setAttribute("role", "button");
+        diamond.title = "Jump to keyframe @ " + kfOffset.toFixed(2) + "s (" + easingLabel + ")";
+        diamond.setAttribute("aria-label", diamond.title);
+        diamond.addEventListener("pointerdown", (ev) => {
+          ev.stopPropagation();
+          ev.preventDefault();
+        });
+        diamond.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          ev.preventDefault();
+          this._call("onJumpToKeyframe", layer.id, clip.id, kfOffset);
+        });
+        diamond.addEventListener("dblclick", (ev) => {
+          ev.stopPropagation();
+        });
         el.appendChild(diamond);
       }
 
@@ -1026,6 +1125,36 @@
           ")";
         bar.title = "Click to edit V1 position, scale, rotation, color & fit mode";
         bar.addEventListener("click", () => this._call("onSelectClip", "main", "main"));
+        const mainKfs =
+          this.project &&
+          this.project.main_video_transform &&
+          Array.isArray(this.project.main_video_transform.keyframes)
+            ? this.project.main_video_transform.keyframes
+            : [];
+        for (let k = 0; k < mainKfs.length; k += 1) {
+          const kfOffset = round3(clamp(Number(mainKfs[k].time_offset_sec) || 0, 0, dur));
+          const easingLabel = formatEasingLabel(mainKfs[k].easing);
+          const diamond = document.createElement("span");
+          diamond.className = "vt-kf-diamond";
+          diamond.style.left = kfLeftCss(kfOffset, dur);
+          diamond.dataset.kfOffset = String(kfOffset);
+          diamond.setAttribute("role", "button");
+          diamond.title = "Jump to keyframe @ " + kfOffset.toFixed(2) + "s (" + easingLabel + ")";
+          diamond.setAttribute("aria-label", diamond.title);
+          diamond.addEventListener("pointerdown", (ev) => {
+            ev.stopPropagation();
+            ev.preventDefault();
+          });
+          diamond.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            ev.preventDefault();
+            this._call("onJumpToKeyframe", "main", "main", kfOffset);
+          });
+          diamond.addEventListener("dblclick", (ev) => {
+            ev.stopPropagation();
+          });
+          bar.appendChild(diamond);
+        }
         lane.appendChild(bar);
       }
 
@@ -1035,6 +1164,13 @@
       this._playheadEls.push(ph);
 
       this.lanesEl.appendChild(lane);
+    }
+
+    _clearAllDropVisuals() {
+      for (let i = 0; i < this._dropClearFns.length; i += 1) {
+        this._dropClearFns[i]();
+      }
+      this._laneEls.forEach((lEl) => lEl.classList.remove("is-drop-target"));
     }
 
     _startDrag(ev, mode, layer, clip, clipEl, laneEl) {
@@ -1048,6 +1184,20 @@
       if (!laneRect || laneRect.width < 20) {
         return false;
       }
+      const laneRects = new Map();
+      this._laneEls.forEach((lEl, lid) => {
+        if (lEl && lEl.isConnected) {
+          laneRects.set(lid, lEl.getBoundingClientRect());
+        }
+      });
+      const kfDiamonds = [];
+      const diamondNodes = clipEl.querySelectorAll(".vt-kf-diamond");
+      for (let i = 0; i < diamondNodes.length; i += 1) {
+        kfDiamonds.push({
+          el: diamondNodes[i],
+          offset: Number(diamondNodes[i].dataset.kfOffset) || 0
+        });
+      }
       clipEl.classList.add("is-dragging");
       try {
         clipEl.setPointerCapture(ev.pointerId);
@@ -1060,15 +1210,21 @@
         clipEl: clipEl,
         laneEl: laneEl,
         laneRect: laneRect,
+        laneRects: laneRects,
+        durBadge: clipEl.querySelector(".vt-clip-dur"),
+        kfDiamonds: kfDiamonds,
         startClientX: ev.clientX,
         startClientY: ev.clientY,
         origStart: Number(clip.start_sec) || 0,
         origDur: Math.max(0.1, Number(clip.duration_sec) || 4.0),
         origTrimIn: Math.max(0, Number(clip.trim_in_sec) || 0),
         origTrimOut: Number(clip.trim_out_sec) || 0,
+        origLeftCss: clipEl.style.left,
+        origWidthCss: clipEl.style.width,
         targetLayerId: layer.id,
         nextPatch: null,
-        moved: false
+        moved: false,
+        hasChange: false
       };
       return true;
     }
@@ -1082,11 +1238,19 @@
       if (Math.abs(dxPx) > 2 || Math.abs(ev.clientY - d.startClientY) > 2) {
         d.moved = true;
       }
-      const laneW = Math.max(20, d.laneRect && d.laneRect.width ? d.laneRect.width : 0);
+      let liveLaneRect = d.laneEl && d.laneEl.isConnected ? d.laneEl.getBoundingClientRect() : null;
+      if (!liveLaneRect || liveLaneRect.width < 20) {
+        liveLaneRect = d.laneRect;
+      }
+      const laneW = Math.max(20, liveLaneRect && liveLaneRect.width ? liveLaneRect.width : 0);
       const secPerPx = this._getSpan() / laneW;
       const dt = dxPx * secPerPx;
       if (!Number.isFinite(dt)) return;
-      const maxSafeTime = Math.max(this.viewEnd, this._getEditedDuration() + 120, d.origStart + 120);
+      const maxSafeTime = Math.max(
+        this.viewEnd,
+        this._getEditedDuration() + 120,
+        d.origStart + d.origDur + 120
+      );
 
       let newStart = d.origStart;
       let newDur = d.origDur;
@@ -1101,7 +1265,7 @@
         let hoveredLayerId = d.layer.id;
         this._laneEls.forEach((lEl, lid) => {
           lEl.classList.remove("is-drop-target");
-          const r = lEl.getBoundingClientRect();
+          const r = (d.laneRects && d.laneRects.get(lid)) || lEl.getBoundingClientRect();
           if (ev.clientY >= r.top && ev.clientY <= r.bottom) {
             const targetLayerObj = ((this.project && this.project.visual_layers) || []).find((x) => x.id === lid);
             if (targetLayerObj && !targetLayerObj.locked) {
@@ -1114,6 +1278,8 @@
         });
         d.targetLayerId = hoveredLayerId;
         d.nextPatch = { start_sec: round3(newStart) };
+        d.hasChange =
+          Math.abs(newStart - d.origStart) > 0.0005 || hoveredLayerId !== d.layer.id;
         if (hoveredLayerId !== d.layer.id) {
           d.nextPatch.target_layer_id = hoveredLayerId;
         }
@@ -1136,6 +1302,9 @@
         if (isVideo) {
           d.nextPatch.trim_in_sec = round3(newTrimIn);
         }
+        d.hasChange =
+          Math.abs(newStart - d.origStart) > 0.0005 ||
+          Math.abs(newDur - d.origDur) > 0.0005;
       } else if (d.mode === "trim-right") {
         let candidateEnd = clamp(
           this._maybeSnap(Math.max(d.origStart + 0.1, d.origStart + d.origDur + dt)),
@@ -1152,35 +1321,70 @@
         if (isVideo) {
           d.nextPatch.trim_out_sec = round3(newTrimOut);
         }
+        d.hasChange = Math.abs(newDur - d.origDur) > 0.0005;
       }
 
       // Live DOM preview (zero flicker!)
       d.clipEl.style.left = this._timeToPct(newStart) + "%";
       d.clipEl.style.width = Math.max(0.4, this._timeToPct(newStart + newDur) - this._timeToPct(newStart)) + "%";
-      const durBadge = d.clipEl.querySelector(".vt-clip-dur");
-      if (durBadge) {
-        durBadge.textContent = formatDur(newDur);
+      if (d.durBadge) {
+        d.durBadge.textContent = formatDur(newDur);
+      }
+      if ((d.mode === "trim-left" || d.mode === "trim-right") && d.kfDiamonds.length > 0) {
+        for (let i = 0; i < d.kfDiamonds.length; i += 1) {
+          d.kfDiamonds[i].el.style.left = kfLeftCss(d.kfDiamonds[i].offset, newDur);
+        }
       }
     }
 
-    _handleDragEnd(ev) {
+    _cancelDrag() {
       const d = this._drag;
-      if (!d || ev.pointerId !== d.pointerId) return;
+      if (!d) return;
+      this._drag = null;
+      if (d.clipEl) {
+        d.clipEl.classList.remove("is-dragging");
+        d.clipEl.style.left = d.origLeftCss;
+        d.clipEl.style.width = d.origWidthCss;
+        try {
+          d.clipEl.releasePointerCapture(d.pointerId);
+        } catch (_e) {}
+      }
+      if (d.durBadge) {
+        d.durBadge.textContent = formatDur(d.origDur);
+      }
+      for (let i = 0; i < d.kfDiamonds.length; i += 1) {
+        d.kfDiamonds[i].el.style.left = kfLeftCss(d.kfDiamonds[i].offset, d.origDur);
+      }
+      this._clearAllDropVisuals();
+      const pending = this._pendingRender;
+      this._pendingRender = null;
+      if (pending) {
+        this.render(pending.project, pending.viewStart, pending.viewEnd, pending.selected, pending.options);
+      }
+    }
+
+    _finishDrag(pointerId) {
+      const d = this._drag;
+      if (!d || (pointerId !== undefined && pointerId !== d.pointerId)) return;
       this._drag = null;
       if (d.clipEl) {
         d.clipEl.classList.remove("is-dragging");
         try {
-          d.clipEl.releasePointerCapture(ev.pointerId);
+          d.clipEl.releasePointerCapture(d.pointerId);
         } catch (_e) {}
       }
-      this._laneEls.forEach((lEl) => lEl.classList.remove("is-drop-target"));
+      this._clearAllDropVisuals();
       const pending = this._pendingRender;
       this._pendingRender = null;
-      if (d.moved && d.nextPatch) {
+      if (d.moved && d.hasChange && d.nextPatch) {
         this._call("onMoveClip", d.layer.id, d.clip.id, d.nextPatch);
       } else if (pending) {
         this.render(pending.project, pending.viewStart, pending.viewEnd, pending.selected, pending.options);
       }
+    }
+
+    _handleDragEnd(ev) {
+      this._finishDrag(ev.pointerId);
     }
 
     updatePlayhead(editedT, viewStart, viewEnd) {
@@ -1206,8 +1410,13 @@
       document.removeEventListener("pointerup", this._onPointerUp);
       document.removeEventListener("pointercancel", this._onPointerUp);
       document.removeEventListener("mousedown", this._onDocClickCtx);
+      document.removeEventListener("dragend", this._onClearAllDrops);
+      document.removeEventListener("drop", this._onClearAllDrops);
+      document.removeEventListener("keydown", this._onKeyDownDrag);
+      window.removeEventListener("blur", this._onWindowBlur);
       this._playheadEls = [];
       this._laneEls.clear();
+      this._dropClearFns = [];
     }
   }
 

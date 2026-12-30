@@ -1,4 +1,4 @@
-"""Build, verify, smoke-test, and package CutKing v3.0.0 for Windows x64."""
+"""Build, verify, smoke-test, and package CutKing v3.1.0 for Windows x64."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-VERSION = "3.0.0"
+VERSION = "3.1.0"
 ROOT = Path(__file__).resolve().parent.parent
 DIST_DIR = ROOT / "dist" / "CutKing"
 OUT_DIR = ROOT / "packaging" / "out"
@@ -88,9 +88,15 @@ def _smoke_test_exe(exe_path: Path) -> None:
             st_data = json.loads(sresp.read().decode("utf-8"))
         sticker_items = st_data.get("stickers") or []
         assert len(sticker_items) >= 12, f"Expected >=12 built-in stickers, got {len(sticker_items)}"
+        cap_url = f"http://127.0.0.1:{port}/api/captions/catalog"
+        with urllib.request.urlopen(cap_url, timeout=2.0) as cresp:
+            cap_data = json.loads(cresp.read().decode("utf-8"))
+        cap_presets = cap_data.get("presets") or []
+        assert len(cap_presets) >= 16, f"Expected >=16 caption presets, got {len(cap_presets)}"
         print(
             f"[build] SMOKE TEST OK: status=ok has_ffmpeg=True "
-            f"lexicon={pstats.get('builtin_count')} mastering_presets={len(presets)} stickers={len(sticker_items)}"
+            f"lexicon={pstats.get('builtin_count')} mastering_presets={len(presets)} "
+            f"stickers={len(sticker_items)} caption_presets={len(cap_presets)}"
         )
     finally:
         if proc.poll() is None:

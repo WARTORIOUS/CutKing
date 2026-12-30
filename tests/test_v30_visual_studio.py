@@ -452,3 +452,263 @@ def test_real_ffmpeg_shorts_9_16_blur_fill_and_burned_captions(tmp_path: Path) -
     cap_band = frame[int(640 * 0.80) : int(640 * 0.92), 40:320, :]
     bright_px = int(np.sum((cap_band[:, :, 0] > 200) & (cap_band[:, :, 1] > 180)))
     assert bright_px > 50, f"Expected visible burned-in caption pixels, got {bright_px}"
+
+
+def test_real_ffmpeg_keyframe_tweening_centroid_left_center_right(tmp_path: Path) -> None:
+    """Export a bright magenta block tweened x=0.18 -> x=0.82 linearly over 3.0s and verify centroid."""
+    src = _make_video(tmp_path / "bg_tween.mp4", width=640, height=360, fps=30, dur=4.0, color="0x10141e")
+    block = _make_png(tmp_path / "magenta_block.png", size=(120, 120), color=(255, 0, 220, 255))
+    out = tmp_path / "tweened_block.mp4"
+
+    proj = Project(
+        source_path=str(src),
+        media=MediaInfo(
+            path=str(src),
+            width=640,
+            height=360,
+            fps_num=30,
+            fps_den=1,
+            fps=30.0,
+            duration=4.0,
+            has_video=True,
+            has_audio=True,
+        ),
+        sequence=SequenceSettings(width=640, height=360, fps_num=30, fps_den=1, fit_mode="fit"),
+        visual_layers=[
+            VisualLayer(
+                name="Tween V2",
+                clips=[
+                    VisualClip(
+                        kind="image",
+                        name="Magenta Block",
+                        media_path=str(block),
+                        start_sec=0.0,
+                        duration_sec=3.0,
+                        x=0.18,
+                        y=0.5,
+                        scale=0.22,
+                        keyframes=[
+                            VisualKeyframe(
+                                time_offset_sec=0.0,
+                                x=0.18,
+                                y=0.5,
+                                scale=0.22,
+                                opacity=1.0,
+                                easing="linear",
+                            ),
+                            VisualKeyframe(
+                                time_offset_sec=3.0,
+                                x=0.82,
+                                y=0.5,
+                                scale=0.22,
+                                opacity=1.0,
+                                easing="linear",
+                            ),
+                        ],
+                    )
+                ],
+            )
+        ],
+    )
+
+    exporter.export_media(proj, out, fmt="mp4", use_gpu=False)
+    assert out.is_file()
+
+    def magenta_centroid_x(t_sec: float) -> float:
+        rgb = _extract_frame_rgb(out, t_sec)
+        mask = (rgb[:, :, 0] > 170) & (rgb[:, :, 1] < 95) & (rgb[:, :, 2] > 140)
+        ys, xs = np.where(mask)
+        assert len(xs) > 200, f"Expected visible magenta block at t={t_sec}s, got {len(xs)} px"
+        return float(np.mean(xs))
+
+    cx_025 = magenta_centroid_x(0.25)
+    cx_150 = magenta_centroid_x(1.50)
+    cx_275 = magenta_centroid_x(2.75)
+
+    # Expected linear positions across 640px frame width:
+    # t=0.25 -> 0.18 + (0.64 * 0.25/3.0) = 0.2333 * 640 = 149.3px
+    # t=1.50 -> 0.5000 * 640 = 320.0px
+    # t=2.75 -> 0.18 + (0.64 * 2.75/3.0) = 0.7667 * 640 = 490.7px
+    exp_025 = (0.18 + 0.64 * (0.25 / 3.0)) * 640.0
+    exp_150 = 0.50 * 640.0
+    exp_275 = (0.18 + 0.64 * (2.75 / 3.0)) * 640.0
+
+    assert cx_025 < cx_150 < cx_275, f"Expected monotonic left->center->right: {cx_025:.1f}, {cx_150:.1f}, {cx_275:.1f}"
+    assert cx_025 < 0.35 * 640.0
+    assert 0.43 * 640.0 < cx_150 < 0.57 * 640.0
+    assert cx_275 > 0.65 * 640.0
+    assert abs(cx_025 - exp_025) <= 16.0, f"t=0.25s centroid {cx_025:.1f} vs expected {exp_025:.1f}"
+    assert abs(cx_150 - exp_150) <= 16.0, f"t=1.50s centroid {cx_150:.1f} vs expected {exp_150:.1f}"
+    assert abs(cx_275 - exp_275) <= 16.0, f"t=2.75s centroid {cx_275:.1f} vs expected {exp_275:.1f}"
+
+
+def test_keyframe_patch_clear_sorting_easing_move_and_undo_redo(tmp_path: Path) -> None:
+    """Verify full keyframe CRUD, sorting, clamping, easing, linked-audio preservation, and undo/redo."""
+    src = _make_video(tmp_path / "kf_main.mp4", dur=5.0, color="0x112233", tone_hz=440.0)
+    broll = _make_video(tmp_path / "kf_broll.mp4", dur=3.0, color="0x334499", tone_hz=550.0)
+
+    app = create_app()
+    client = TestClient(app)
+    _open_test_project(client, src)
+
+    lid = client.post("/api/visual-layers", json={"name": "Motion V2"}).json()["created_layer_id"]
+
+    # Title clip creation edge case: default text_style + custom position
+    r_title = client.post(
+        f"/api/visual-layers/{lid}/clips",
+        json={
+            "kind": "text",
+            "name": "Intro Title",
+            "text_content": "Hello Keyframes",
+            "start_sec": 0.25,
+            "duration_sec": 3.0,
+            "x": 0.5,
+            "y": 0.2,
+            "scale": 1.0,
+        },
+    )
+    assert r_title.status_code == 200, r_title.text
+    title_id = r_title.json()["added_clip_id"]
+
+    # Linked video clip for verifying keyframes do not break linked audio
+    r_vid = client.post(
+        f"/api/visual-layers/{lid}/clips",
+        json={"kind": "video", "path": str(broll), "start_sec": 0.5, "link_audio": True},
+    )
+    assert r_vid.status_code == 200, r_vid.text
+    vid_id = r_vid.json()["added_clip_id"]
+    vid_obj = next(c for c in next(l for l in r_vid.json()["visual_layers"] if l["id"] == lid)["clips"] if c["id"] == vid_id)
+    la_lid = vid_obj["linked_audio_layer_id"]
+    la_cid = vid_obj["linked_audio_clip_id"]
+    assert la_lid and la_cid
+
+    # Patch unsorted keyframes with mixed easings and a negative offset
+    r_kf = client.patch(
+        f"/api/visual-layers/{lid}/clips/{vid_id}",
+        json={
+            "keyframes": [
+                {"time_offset_sec": 2.5, "x": 0.85, "y": 0.7, "scale": 1.1, "rotation": 15.0, "opacity": 0.9, "easing": "bounce"},
+                {"time_offset_sec": -0.5, "x": 0.15, "y": 0.3, "scale": 0.8, "rotation": -5.0, "opacity": 1.0, "easing": "linear"},
+                {"time_offset_sec": 1.2, "x": 0.5, "y": 0.5, "scale": 1.0, "rotation": 0.0, "opacity": 0.95, "easing": "ease_in"},
+            ]
+        },
+    )
+    assert r_kf.status_code == 200, r_kf.text
+    p_kf = r_kf.json()
+    vid_kf = next(c for c in next(l for l in p_kf["visual_layers"] if l["id"] == lid)["clips"] if c["id"] == vid_id)
+    assert [k["time_offset_sec"] for k in vid_kf["keyframes"]] == [0.0, 1.2, 2.5]
+    assert [k["easing"] for k in vid_kf["keyframes"]] == ["linear", "ease_in", "bounce"]
+    assert vid_kf["linked_audio_clip_id"] == la_cid
+    # Linked audio start_sec must remain untouched after keyframes-only patch
+    ac_after_kf = next(c for c in next(l for l in p_kf["audio_layers"] if l["id"] == la_lid)["clips"] if c["id"] == la_cid)
+    assert abs(ac_after_kf["start_sec"] - 0.5) < 1e-4
+
+    # Full list replacement preserves new list & does not leak old entries
+    r_rep = client.patch(
+        f"/api/visual-layers/{lid}/clips/{title_id}",
+        json={
+            "keyframes": [
+                {"time_offset_sec": 2.0, "x": 0.8, "y": 0.2, "scale": 1.0, "opacity": 0.5, "easing": "ease_out"},
+                {"time_offset_sec": 0.0, "x": 0.2, "y": 0.2, "scale": 1.0, "opacity": 1.0, "easing": "linear"},
+            ]
+        },
+    )
+    assert r_rep.status_code == 200, r_rep.text
+    t_clip = next(c for c in next(l for l in r_rep.json()["visual_layers"] if l["id"] == lid)["clips"] if c["id"] == title_id)
+    assert [k["time_offset_sec"] for k in t_clip["keyframes"]] == [0.0, 2.0]
+    assert [k["easing"] for k in t_clip["keyframes"]] == ["linear", "ease_out"]
+
+    # Move keyframed video clip -> preserves keyframe offsets & syncs linked audio
+    r_move = client.patch(f"/api/visual-layers/{lid}/clips/{vid_id}", json={"start_sec": 1.75})
+    assert r_move.status_code == 200, r_move.text
+    p_move = r_move.json()
+    vid_moved = next(c for c in next(l for l in p_move["visual_layers"] if l["id"] == lid)["clips"] if c["id"] == vid_id)
+    assert abs(vid_moved["start_sec"] - 1.75) < 1e-4
+    assert [k["time_offset_sec"] for k in vid_moved["keyframes"]] == [0.0, 1.2, 2.5]
+    ac_moved = next(c for c in next(l for l in p_move["audio_layers"] if l["id"] == la_lid)["clips"] if c["id"] == la_cid)
+    assert abs(ac_moved["start_sec"] - 1.75) < 1e-4
+
+    # Clear keyframes with empty list []
+    r_clear = client.patch(f"/api/visual-layers/{lid}/clips/{vid_id}", json={"keyframes": []})
+    assert r_clear.status_code == 200, r_clear.text
+    vid_cleared = next(c for c in next(l for l in r_clear.json()["visual_layers"] if l["id"] == lid)["clips"] if c["id"] == vid_id)
+    assert vid_cleared["keyframes"] == []
+
+    # Undo restores keyframes with exact easings; Redo clears again
+    p_undo = client.post("/api/edit/undo").json()
+    vid_undo = next(c for c in next(l for l in p_undo["visual_layers"] if l["id"] == lid)["clips"] if c["id"] == vid_id)
+    assert [k["time_offset_sec"] for k in vid_undo["keyframes"]] == [0.0, 1.2, 2.5]
+    assert [k["easing"] for k in vid_undo["keyframes"]] == ["linear", "ease_in", "bounce"]
+    p_redo = client.post("/api/edit/redo").json()
+    vid_redo = next(c for c in next(l for l in p_redo["visual_layers"] if l["id"] == lid)["clips"] if c["id"] == vid_id)
+    assert vid_redo["keyframes"] == []
+
+    # PATCH /api/sequence with BOTH sequence and main_video_transform.keyframes -> single atomic undo!
+    r_seq = client.patch(
+        "/api/sequence",
+        json={
+            "sequence": {"width": 720, "height": 1280, "fit_mode": "blur_fill"},
+            "main_video_transform": {
+                "flip_h": True,
+                "keyframes": [
+                    {"time_offset_sec": 3.0, "x": 0.65, "y": 0.5, "scale": 1.25, "easing": "ease_in_out"},
+                    {"time_offset_sec": 0.0, "x": 0.5, "y": 0.5, "scale": 1.0, "easing": "linear"},
+                ],
+            },
+        },
+    )
+    assert r_seq.status_code == 200, r_seq.text
+    p_seq = r_seq.json()
+    assert p_seq["sequence"]["width"] == 720
+    assert p_seq["main_video_transform"]["flip_h"] is True
+    assert [k["time_offset_sec"] for k in p_seq["main_video_transform"]["keyframes"]] == [0.0, 3.0]
+    assert [k["easing"] for k in p_seq["main_video_transform"]["keyframes"]] == ["linear", "ease_in_out"]
+
+    # Single Undo reverts BOTH sequence & main_video_transform atomically
+    p_seq_undo = client.post("/api/edit/undo").json()
+    assert p_seq_undo["sequence"]["width"] == 0
+    assert p_seq_undo["main_video_transform"]["flip_h"] is False
+    assert p_seq_undo["main_video_transform"]["keyframes"] == []
+    p_seq_redo = client.post("/api/edit/redo").json()
+    assert p_seq_redo["sequence"]["width"] == 720
+    assert len(p_seq_redo["main_video_transform"]["keyframes"]) == 2
+
+    # Malformed keyframes payload returns HTTP 400 (not 500)
+    r_bad = client.patch(f"/api/visual-layers/{lid}/clips/{vid_id}", json={"keyframes": "not-a-list"})
+    assert r_bad.status_code == 400
+    r_bad_seq = client.patch("/api/sequence", json={"main_video_transform": {"keyframes": [{"x": "nan"}]}})
+    assert r_bad_seq.status_code == 400
+
+
+def test_upload_drop_endpoint_sanitizes_and_imports_to_library(tmp_path: Path) -> None:
+    """Verify /api/media/upload-drop sanitizes traversal names and imports cleanly into Media Library."""
+    src = _make_video(tmp_path / "drop_main.mp4", dur=2.0, color="0x112233", tone_hz=440.0)
+    img_path = _make_png(tmp_path / "dropped_logo.png", size=(120, 80), color=(250, 180, 40, 255))
+
+    app = create_app()
+    client = TestClient(app)
+    _open_test_project(client, src)
+
+    saved_path: Path | None = None
+    try:
+        with img_path.open("rb") as fh:
+            resp = client.post(
+                "/api/media/upload-drop",
+                files={"file": ("../../evil name! logo.png", fh, "image/png")},
+            )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        saved_path = Path(data["path"])
+        assert saved_path.is_file()
+        assert saved_path.parent.name == "dropped_media"
+        assert ".." not in saved_path.name
+        assert data["filename"].endswith("logo.png")
+
+        # Confirm the saved dropped file imports cleanly into the active project's Media Library
+        imp = client.post("/api/media-library/import", json={"path": str(saved_path)})
+        assert imp.status_code == 200, imp.text
+        added_id = imp.json()["added_asset_id"]
+        assert any(a["id"] == added_id for a in imp.json()["media_library"])
+    finally:
+        if saved_path is not None:
+            saved_path.unlink(missing_ok=True)

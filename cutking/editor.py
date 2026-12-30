@@ -1713,6 +1713,38 @@ def update_caption_burn(project: Project, patch: dict[str, Any]) -> CaptionBurnC
     return project.caption_burn
 
 
+def update_sequence_bundle(
+    project: Project,
+    *,
+    sequence: Optional[dict[str, Any]] = None,
+    main_video_transform: Optional[dict[str, Any]] = None,
+    main_video_linked: Optional[bool] = None,
+    caption_burn: Optional[dict[str, Any]] = None,
+) -> bool:
+    """Apply one or more sequence-level patches atomically with a single undo snapshot."""
+    has_link_change = (
+        main_video_linked is not None
+        and bool(project.main_video_linked) != bool(main_video_linked)
+    )
+    if (
+        sequence is None
+        and main_video_transform is None
+        and caption_burn is None
+        and not has_link_change
+    ):
+        return False
+    _push_undo(project)
+    if sequence is not None:
+        project.sequence.update(sequence)
+    if main_video_transform is not None:
+        project.main_video_transform.update(main_video_transform)
+    if main_video_linked is not None:
+        project.main_video_linked = bool(main_video_linked)
+    if caption_burn is not None:
+        project.caption_burn.update(caption_burn)
+    return True
+
+
 def add_media_asset(project: Project, asset: MediaAsset) -> MediaAsset:
     _push_undo(project)
     asset.clamp()
