@@ -65,6 +65,7 @@ If you **bundled** this `ffmpeg.exe` inside a CutKing installer or archive, you 
 | **Fonts** | None | N/A — OS system font stacks only (0 `@font-face` / CDN fonts) | N/A | None bundled |
 | **Sounds / Audio files** | None | N/A — censor beeps synthesised via Web Audio `OscillatorNode` & `numpy.sin` | N/A | None bundled |
 | **App icons & splash artwork** (`assets/cutking.ico`, `cutking/static/cutking-logo.png`, `cutking/static/splash-art.png`) | CutKing v2.5+ | AI-generated artwork (`unverified` copyright status) | Created for CutKing | **Redistributed in repo** |
+| **Built-in transparent stickers** (`assets/stickers/*.png`, 12 RGBA PNGs) | CutKing v3.0.0 | MIT License (original procedural CutKing artwork) | CutKing repository | **Redistributed in repo** |
 | **Favicon & UI icons** (`cutking/static/favicon.svg`, inline SVGs in `index.html`) | CutKing v2.5+ | MIT License (original CutKing code) | CutKing repository | **Redistributed in repo** |
 
 ---
@@ -105,6 +106,7 @@ If you **bundled** this `ffmpeg.exe` inside a CutKing installer or archive, you 
 | `onnxruntime` | `1.32.0` | Indirect | MIT License | [link](https://onnxruntime.ai) | No | User installs via pip | Bundles `onnxruntime.dll`; 0 license files in dist-info |
 | `opentelemetry-api` | `1.46.2` | Indirect | Apache-2.0 | [link](https://github.com/open-telemetry/opentelemetry-python/tree/main/opentelemetry-api) | Yes (1) | User installs via pip |  |
 | `packaging` | `26.4` | Indirect | Apache-2.0 OR BSD-2-Clause | [link](https://github.com/pypa/packaging) | Yes (3) | User installs via pip |  |
+| `pillow` | `13.0.0` | Direct runtime | MIT-CMU | [link](https://python-pillow.github.io) | Yes (1) | User installs via pip | Image decoding, thumbnail generation, stickers & Visual Studio compositor |
 | `pip` | `26.3.1` | Indirect | MIT | [link](https://pip.pypa.io/) | Yes (21) | User installs via pip |  |
 | `pluggy` | `1.7.0` | Indirect | MIT | [link](https://github.com/pytest-dev/pluggy) | Yes (1) | User installs via pip |  |
 | `protobuf` | `7.37.1` | Indirect | BSD-3-Clause | [link](https://developers.google.com/protocol-buffers/) | Yes (1) | User installs via pip |  |

@@ -51,6 +51,63 @@ VALID_AUDIO_NORM_MODES = (
     "loudnorm",
     "adjust_gain",
 )
+VALID_FIT_MODES = ("fit", "fill", "stretch", "blur_fill")
+VALID_CLIP_FIT_MODES = ("fit", "fill", "stretch")
+VALID_EASINGS = ("linear", "ease_in", "ease_out", "ease_in_out", "bounce")
+VALID_MOTION_PRESETS = (
+    "none",
+    "ken_burns_in",
+    "ken_burns_pan",
+    "bounce_in",
+    "gentle_float",
+    "pulse",
+)
+VALID_VISUAL_KINDS = ("image", "video", "sticker", "text")
+VALID_ASSET_KINDS = ("video", "image", "audio", "sticker")
+VALID_VISUAL_TRANSITIONS = (
+    "none",
+    "fade",
+    "dip_black",
+    "dip_white",
+    "slide_left",
+    "slide_right",
+    "slide_up",
+    "slide_down",
+    "zoom_in",
+    "zoom_out",
+    "spin_in",
+    "wipe_left",
+    "wipe_right",
+    "blur_dissolve",
+)
+DEFAULT_VISUAL_LAYER_COLORS: tuple[str, ...] = (
+    "#7C3AED",
+    "#EC4899",
+    "#0EA5E9",
+    "#F59E0B",
+    "#10B981",
+    "#EF4444",
+    "#6366F1",
+    "#14B8A6",
+)
+VALID_TEXT_ALIGNS = ("left", "center", "right")
+
+
+def _default_text_style() -> dict[str, Any]:
+    return {
+        "font_size": 48,
+        "color": "#FFFFFF",
+        "bg_color": "#111118",
+        "bg_opacity": 0.72,
+        "bold": True,
+        "align": "center",
+        "border_radius": 14,
+    }
+
+
+def _clean_color(value: Any, default: str) -> str:
+    text = str(value or "").strip()
+    return text if text else default
 
 
 def _clamp(value: float, lo: float, hi: float) -> float:
@@ -576,6 +633,653 @@ class AudioLayer:
 
 
 @dataclass
+class SequenceSettings:
+    width: int = 0
+    height: int = 0
+    fps_num: int = 0
+    fps_den: int = 1
+    fit_mode: str = "fit"
+    bg_color: str = "#000000"
+    scale_motion_proportionally: bool = True
+
+    def __post_init__(self) -> None:
+        self.clamp()
+
+    def clamp(self) -> None:
+        self.width = max(0, int(round(float(self.width or 0))))
+        self.height = max(0, int(round(float(self.height or 0))))
+        self.fps_num = max(0, int(round(float(self.fps_num or 0))))
+        self.fps_den = max(1, int(round(float(self.fps_den or 1))))
+        fit = str(self.fit_mode or "fit").strip().lower()
+        self.fit_mode = fit if fit in VALID_FIT_MODES else "fit"
+        self.bg_color = _clean_color(self.bg_color, "#000000")
+        self.scale_motion_proportionally = bool(self.scale_motion_proportionally)
+
+    def update(self, patch: dict[str, Any]) -> None:
+        for key in (
+            "width",
+            "height",
+            "fps_num",
+            "fps_den",
+            "fit_mode",
+            "bg_color",
+            "scale_motion_proportionally",
+        ):
+            if key in patch and patch[key] is not None:
+                setattr(self, key, patch[key])
+        self.clamp()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "width": int(self.width),
+            "height": int(self.height),
+            "fps_num": int(self.fps_num),
+            "fps_den": int(self.fps_den),
+            "fit_mode": str(self.fit_mode),
+            "bg_color": str(self.bg_color),
+            "scale_motion_proportionally": bool(self.scale_motion_proportionally),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> SequenceSettings:
+        if not isinstance(data, dict):
+            return cls()
+        return cls(
+            width=int(data.get("width", 0) or 0),
+            height=int(data.get("height", 0) or 0),
+            fps_num=int(data.get("fps_num", 0) or 0),
+            fps_den=int(data.get("fps_den", 1) or 1),
+            fit_mode=str(data.get("fit_mode", "fit")),
+            bg_color=str(data.get("bg_color", "#000000")),
+            scale_motion_proportionally=bool(data.get("scale_motion_proportionally", True)),
+        )
+
+
+@dataclass
+class VisualKeyframe:
+    time_offset_sec: float = 0.0
+    x: float = 0.5
+    y: float = 0.5
+    scale: float = 1.0
+    rotation: float = 0.0
+    opacity: float = 1.0
+    easing: str = "ease_in_out"
+
+    def __post_init__(self) -> None:
+        self.clamp()
+
+    def clamp(self) -> None:
+        self.time_offset_sec = max(0.0, float(self.time_offset_sec or 0.0))
+        self.x = _clamp(self.x, -0.5, 1.5)
+        self.y = _clamp(self.y, -0.5, 1.5)
+        self.scale = _clamp(self.scale, 0.05, 5.0)
+        self.rotation = _clamp(self.rotation, -360.0, 360.0)
+        self.opacity = _clamp(self.opacity, 0.0, 1.0)
+        ease = str(self.easing or "ease_in_out").strip().lower()
+        self.easing = ease if ease in VALID_EASINGS else "ease_in_out"
+
+    def update(self, patch: dict[str, Any]) -> None:
+        for key in ("time_offset_sec", "x", "y", "scale", "rotation", "opacity", "easing"):
+            if key in patch and patch[key] is not None:
+                setattr(self, key, patch[key])
+        self.clamp()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "time_offset_sec": round(float(self.time_offset_sec), 4),
+            "x": round(float(self.x), 4),
+            "y": round(float(self.y), 4),
+            "scale": round(float(self.scale), 4),
+            "rotation": round(float(self.rotation), 3),
+            "opacity": round(float(self.opacity), 4),
+            "easing": str(self.easing),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> VisualKeyframe:
+        if not isinstance(data, dict):
+            return cls()
+        return cls(
+            time_offset_sec=float(data.get("time_offset_sec", 0.0)),
+            x=float(data.get("x", 0.5)),
+            y=float(data.get("y", 0.5)),
+            scale=float(data.get("scale", 1.0)),
+            rotation=float(data.get("rotation", 0.0)),
+            opacity=float(data.get("opacity", 1.0)),
+            easing=str(data.get("easing", "ease_in_out")),
+        )
+
+
+@dataclass
+class MainVideoTransform:
+    x: float = 0.5
+    y: float = 0.5
+    scale: float = 1.0
+    rotation: float = 0.0
+    opacity: float = 1.0
+    flip_h: bool = False
+    flip_v: bool = False
+    brightness: float = 1.0
+    contrast: float = 1.0
+    saturation: float = 1.0
+    keyframes: list[VisualKeyframe] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        self.clamp()
+
+    def clamp(self) -> None:
+        self.x = _clamp(self.x, -0.5, 1.5)
+        self.y = _clamp(self.y, -0.5, 1.5)
+        self.scale = _clamp(self.scale, 0.05, 5.0)
+        self.rotation = _clamp(self.rotation, -360.0, 360.0)
+        self.opacity = _clamp(self.opacity, 0.0, 1.0)
+        self.flip_h = bool(self.flip_h)
+        self.flip_v = bool(self.flip_v)
+        self.brightness = _clamp(self.brightness, 0.2, 2.0)
+        self.contrast = _clamp(self.contrast, 0.2, 2.0)
+        self.saturation = _clamp(self.saturation, 0.0, 2.5)
+        norm_kfs: list[VisualKeyframe] = []
+        for kf in self.keyframes or []:
+            if isinstance(kf, VisualKeyframe):
+                kf.clamp()
+                norm_kfs.append(kf)
+            elif isinstance(kf, dict):
+                norm_kfs.append(VisualKeyframe.from_dict(kf))
+        norm_kfs.sort(key=lambda k: k.time_offset_sec)
+        self.keyframes = norm_kfs
+
+    def is_default(self) -> bool:
+        return (
+            abs(self.x - 0.5) < 1e-4
+            and abs(self.y - 0.5) < 1e-4
+            and abs(self.scale - 1.0) < 1e-4
+            and abs(self.rotation) < 1e-4
+            and abs(self.opacity - 1.0) < 1e-4
+            and not self.flip_h
+            and not self.flip_v
+            and abs(self.brightness - 1.0) < 1e-4
+            and abs(self.contrast - 1.0) < 1e-4
+            and abs(self.saturation - 1.0) < 1e-4
+            and not self.keyframes
+        )
+
+    def update(self, patch: dict[str, Any]) -> None:
+        for key in (
+            "x",
+            "y",
+            "scale",
+            "rotation",
+            "opacity",
+            "flip_h",
+            "flip_v",
+            "brightness",
+            "contrast",
+            "saturation",
+        ):
+            if key in patch and patch[key] is not None:
+                setattr(self, key, patch[key])
+        if "keyframes" in patch and patch["keyframes"] is not None:
+            self.keyframes = [
+                kf if isinstance(kf, VisualKeyframe) else VisualKeyframe.from_dict(kf)
+                for kf in patch["keyframes"]
+            ]
+        self.clamp()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "x": round(float(self.x), 4),
+            "y": round(float(self.y), 4),
+            "scale": round(float(self.scale), 4),
+            "rotation": round(float(self.rotation), 3),
+            "opacity": round(float(self.opacity), 4),
+            "flip_h": bool(self.flip_h),
+            "flip_v": bool(self.flip_v),
+            "brightness": round(float(self.brightness), 3),
+            "contrast": round(float(self.contrast), 3),
+            "saturation": round(float(self.saturation), 3),
+            "keyframes": [k.to_dict() for k in self.keyframes],
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> MainVideoTransform:
+        if not isinstance(data, dict):
+            return cls()
+        return cls(
+            x=float(data.get("x", 0.5)),
+            y=float(data.get("y", 0.5)),
+            scale=float(data.get("scale", 1.0)),
+            rotation=float(data.get("rotation", 0.0)),
+            opacity=float(data.get("opacity", 1.0)),
+            flip_h=bool(data.get("flip_h", False)),
+            flip_v=bool(data.get("flip_v", False)),
+            brightness=float(data.get("brightness", 1.0)),
+            contrast=float(data.get("contrast", 1.0)),
+            saturation=float(data.get("saturation", 1.0)),
+            keyframes=[VisualKeyframe.from_dict(k) for k in (data.get("keyframes") or [])],
+        )
+
+
+@dataclass
+class MediaAsset:
+    id: str = field(default_factory=lambda: f"asset_{uuid.uuid4().hex[:8]}")
+    name: str = ""
+    path: str = ""
+    kind: str = "image"
+    duration_sec: float = 0.0
+    width: int = 0
+    height: int = 0
+    fps: float = 0.0
+    has_audio: bool = False
+
+    def __post_init__(self) -> None:
+        self.clamp()
+
+    def clamp(self) -> None:
+        self.id = str(self.id or f"asset_{uuid.uuid4().hex[:8]}").strip() or f"asset_{uuid.uuid4().hex[:8]}"
+        self.name = str(self.name or "").strip()
+        self.path = str(self.path or "")
+        kind = str(self.kind or "image").strip().lower()
+        self.kind = kind if kind in VALID_ASSET_KINDS else "image"
+        self.duration_sec = max(0.0, float(self.duration_sec or 0.0))
+        self.width = max(0, int(round(float(self.width or 0))))
+        self.height = max(0, int(round(float(self.height or 0))))
+        self.fps = max(0.0, float(self.fps or 0.0))
+        self.has_audio = bool(self.has_audio)
+
+    def update(self, patch: dict[str, Any]) -> None:
+        for key in ("name", "path", "kind", "duration_sec", "width", "height", "fps", "has_audio"):
+            if key in patch and patch[key] is not None:
+                setattr(self, key, patch[key])
+        self.clamp()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": str(self.id),
+            "name": str(self.name),
+            "path": str(self.path),
+            "kind": str(self.kind),
+            "duration_sec": round(float(self.duration_sec), 4),
+            "width": int(self.width),
+            "height": int(self.height),
+            "fps": round(float(self.fps), 4),
+            "has_audio": bool(self.has_audio),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> MediaAsset:
+        if not isinstance(data, dict):
+            return cls()
+        return cls(
+            id=str(data.get("id") or f"asset_{uuid.uuid4().hex[:8]}"),
+            name=str(data.get("name", "")),
+            path=str(data.get("path", "")),
+            kind=str(data.get("kind", "image")),
+            duration_sec=float(data.get("duration_sec", 0.0)),
+            width=int(data.get("width", 0) or 0),
+            height=int(data.get("height", 0) or 0),
+            fps=float(data.get("fps", 0.0)),
+            has_audio=bool(data.get("has_audio", False)),
+        )
+
+
+def _normalize_text_style(raw: Any) -> dict[str, Any]:
+    style = _default_text_style()
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            if v is not None:
+                style[k] = v
+    style["font_size"] = int(round(_clamp(style.get("font_size", 48), 8.0, 240.0)))
+    style["color"] = _clean_color(style.get("color"), "#FFFFFF")
+    style["bg_color"] = _clean_color(style.get("bg_color"), "#111118")
+    style["bg_opacity"] = _clamp(style.get("bg_opacity", 0.72), 0.0, 1.0)
+    style["bold"] = bool(style.get("bold", True))
+    align = str(style.get("align", "center") or "center").strip().lower()
+    style["align"] = align if align in VALID_TEXT_ALIGNS else "center"
+    style["border_radius"] = int(round(_clamp(style.get("border_radius", 14), 0.0, 100.0)))
+    return style
+
+
+@dataclass
+class VisualClip:
+    id: str = field(default_factory=lambda: f"vclip_{uuid.uuid4().hex[:8]}")
+    kind: str = "image"
+    name: str = ""
+    media_path: str = ""
+    asset_id: str = ""
+    sticker_name: str = ""
+    start_sec: float = 0.0
+    duration_sec: float = 4.0
+    source_duration_sec: float = 0.0
+    trim_in_sec: float = 0.0
+    trim_out_sec: float = 0.0
+    x: float = 0.5
+    y: float = 0.5
+    scale: float = 0.45
+    rotation: float = 0.0
+    opacity: float = 1.0
+    fit_mode: str = "fit"
+    flip_h: bool = False
+    flip_v: bool = False
+    transition_in: str = "none"
+    transition_in_sec: float = 0.5
+    transition_out: str = "none"
+    transition_out_sec: float = 0.5
+    keyframes: list[VisualKeyframe] = field(default_factory=list)
+    motion_preset: str = "none"
+    linked_audio_layer_id: Optional[str] = None
+    linked_audio_clip_id: Optional[str] = None
+    text_content: str = ""
+    text_style: dict[str, Any] = field(default_factory=_default_text_style)
+    pinned_word_id: Optional[int] = None
+
+    def __post_init__(self) -> None:
+        self.clamp()
+
+    def clamp(self) -> None:
+        self.id = str(self.id or f"vclip_{uuid.uuid4().hex[:8]}").strip() or f"vclip_{uuid.uuid4().hex[:8]}"
+        kind = str(self.kind or "image").strip().lower()
+        self.kind = kind if kind in VALID_VISUAL_KINDS else "image"
+        self.name = str(self.name or "")
+        self.media_path = str(self.media_path or "")
+        self.asset_id = str(self.asset_id or "")
+        self.sticker_name = str(self.sticker_name or "")
+        self.start_sec = max(0.0, float(self.start_sec or 0.0))
+        self.duration_sec = max(0.1, float(self.duration_sec if self.duration_sec is not None else 4.0))
+        self.source_duration_sec = max(0.0, float(self.source_duration_sec or 0.0))
+        self.trim_in_sec = max(0.0, float(self.trim_in_sec or 0.0))
+        raw_out = float(self.trim_out_sec or 0.0)
+        if self.source_duration_sec > 0.0:
+            if raw_out <= 0.0 or raw_out > self.source_duration_sec:
+                raw_out = self.source_duration_sec
+            self.trim_in_sec = min(self.trim_in_sec, max(0.0, self.source_duration_sec - 0.05))
+            if raw_out <= self.trim_in_sec + 0.02:
+                raw_out = self.source_duration_sec
+            self.trim_out_sec = max(self.trim_in_sec, raw_out)
+        else:
+            self.trim_out_sec = max(self.trim_in_sec, raw_out) if raw_out > 0.0 else 0.0
+        self.x = _clamp(self.x, -0.5, 1.5)
+        self.y = _clamp(self.y, -0.5, 1.5)
+        self.scale = _clamp(self.scale, 0.05, 5.0)
+        self.rotation = _clamp(self.rotation, -360.0, 360.0)
+        self.opacity = _clamp(self.opacity, 0.0, 1.0)
+        fit = str(self.fit_mode or "fit").strip().lower()
+        self.fit_mode = fit if fit in VALID_CLIP_FIT_MODES else "fit"
+        self.flip_h = bool(self.flip_h)
+        self.flip_v = bool(self.flip_v)
+        t_in = str(self.transition_in or "none").strip().lower()
+        self.transition_in = t_in if t_in in VALID_VISUAL_TRANSITIONS else "none"
+        self.transition_in_sec = _clamp(self.transition_in_sec, 0.05, 5.0)
+        t_out = str(self.transition_out or "none").strip().lower()
+        self.transition_out = t_out if t_out in VALID_VISUAL_TRANSITIONS else "none"
+        self.transition_out_sec = _clamp(self.transition_out_sec, 0.05, 5.0)
+        norm_kfs: list[VisualKeyframe] = []
+        for kf in self.keyframes or []:
+            if isinstance(kf, VisualKeyframe):
+                kf.clamp()
+                norm_kfs.append(kf)
+            elif isinstance(kf, dict):
+                norm_kfs.append(VisualKeyframe.from_dict(kf))
+        norm_kfs.sort(key=lambda k: k.time_offset_sec)
+        self.keyframes = norm_kfs
+        preset = str(self.motion_preset or "none").strip().lower()
+        self.motion_preset = preset if preset in VALID_MOTION_PRESETS else "none"
+        self.linked_audio_layer_id = (
+            str(self.linked_audio_layer_id).strip() or None
+            if self.linked_audio_layer_id is not None
+            else None
+        )
+        self.linked_audio_clip_id = (
+            str(self.linked_audio_clip_id).strip() or None
+            if self.linked_audio_clip_id is not None
+            else None
+        )
+        self.text_content = str(self.text_content or "")
+        self.text_style = _normalize_text_style(self.text_style)
+        self.pinned_word_id = int(self.pinned_word_id) if self.pinned_word_id is not None else None
+
+    def update(self, patch: dict[str, Any]) -> None:
+        for key in (
+            "kind",
+            "name",
+            "media_path",
+            "asset_id",
+            "sticker_name",
+            "start_sec",
+            "duration_sec",
+            "source_duration_sec",
+            "trim_in_sec",
+            "trim_out_sec",
+            "x",
+            "y",
+            "scale",
+            "rotation",
+            "opacity",
+            "fit_mode",
+            "flip_h",
+            "flip_v",
+            "transition_in",
+            "transition_in_sec",
+            "transition_out",
+            "transition_out_sec",
+            "motion_preset",
+            "text_content",
+        ):
+            if key in patch and patch[key] is not None:
+                setattr(self, key, patch[key])
+        if "linked_audio_layer_id" in patch:
+            self.linked_audio_layer_id = patch["linked_audio_layer_id"]
+        if "linked_audio_clip_id" in patch:
+            self.linked_audio_clip_id = patch["linked_audio_clip_id"]
+        if "pinned_word_id" in patch:
+            self.pinned_word_id = patch["pinned_word_id"]
+        if "keyframes" in patch and patch["keyframes"] is not None:
+            self.keyframes = [
+                kf if isinstance(kf, VisualKeyframe) else VisualKeyframe.from_dict(kf)
+                for kf in patch["keyframes"]
+            ]
+        if "text_style" in patch and isinstance(patch["text_style"], dict):
+            merged = dict(self.text_style)
+            merged.update(patch["text_style"])
+            self.text_style = merged
+        self.clamp()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": str(self.id),
+            "kind": str(self.kind),
+            "name": str(self.name),
+            "media_path": str(self.media_path),
+            "asset_id": str(self.asset_id),
+            "sticker_name": str(self.sticker_name),
+            "start_sec": round(float(self.start_sec), 4),
+            "duration_sec": round(float(self.duration_sec), 4),
+            "source_duration_sec": round(float(self.source_duration_sec), 4),
+            "trim_in_sec": round(float(self.trim_in_sec), 4),
+            "trim_out_sec": round(float(self.trim_out_sec), 4),
+            "x": round(float(self.x), 4),
+            "y": round(float(self.y), 4),
+            "scale": round(float(self.scale), 4),
+            "rotation": round(float(self.rotation), 3),
+            "opacity": round(float(self.opacity), 4),
+            "fit_mode": str(self.fit_mode),
+            "flip_h": bool(self.flip_h),
+            "flip_v": bool(self.flip_v),
+            "transition_in": str(self.transition_in),
+            "transition_in_sec": round(float(self.transition_in_sec), 4),
+            "transition_out": str(self.transition_out),
+            "transition_out_sec": round(float(self.transition_out_sec), 4),
+            "keyframes": [k.to_dict() for k in self.keyframes],
+            "motion_preset": str(self.motion_preset),
+            "linked_audio_layer_id": self.linked_audio_layer_id,
+            "linked_audio_clip_id": self.linked_audio_clip_id,
+            "text_content": str(self.text_content),
+            "text_style": dict(self.text_style),
+            "pinned_word_id": self.pinned_word_id,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> VisualClip:
+        if not isinstance(data, dict):
+            return cls()
+        raw_pin = data.get("pinned_word_id")
+        return cls(
+            id=str(data.get("id") or f"vclip_{uuid.uuid4().hex[:8]}"),
+            kind=str(data.get("kind", "image")),
+            name=str(data.get("name", "")),
+            media_path=str(data.get("media_path", "")),
+            asset_id=str(data.get("asset_id", "")),
+            sticker_name=str(data.get("sticker_name", "")),
+            start_sec=float(data.get("start_sec", 0.0)),
+            duration_sec=float(data.get("duration_sec", 4.0)),
+            source_duration_sec=float(data.get("source_duration_sec", 0.0)),
+            trim_in_sec=float(data.get("trim_in_sec", 0.0)),
+            trim_out_sec=float(data.get("trim_out_sec", 0.0)),
+            x=float(data.get("x", 0.5)),
+            y=float(data.get("y", 0.5)),
+            scale=float(data.get("scale", 0.45)),
+            rotation=float(data.get("rotation", 0.0)),
+            opacity=float(data.get("opacity", 1.0)),
+            fit_mode=str(data.get("fit_mode", "fit")),
+            flip_h=bool(data.get("flip_h", False)),
+            flip_v=bool(data.get("flip_v", False)),
+            transition_in=str(data.get("transition_in", "none")),
+            transition_in_sec=float(data.get("transition_in_sec", 0.5)),
+            transition_out=str(data.get("transition_out", "none")),
+            transition_out_sec=float(data.get("transition_out_sec", 0.5)),
+            keyframes=[VisualKeyframe.from_dict(k) for k in (data.get("keyframes") or [])],
+            motion_preset=str(data.get("motion_preset", "none")),
+            linked_audio_layer_id=data.get("linked_audio_layer_id"),
+            linked_audio_clip_id=data.get("linked_audio_clip_id"),
+            text_content=str(data.get("text_content", "")),
+            text_style=data.get("text_style"),
+            pinned_word_id=int(raw_pin) if raw_pin is not None else None,
+        )
+
+
+@dataclass
+class VisualLayer:
+    id: str = field(default_factory=lambda: f"vlayer_{uuid.uuid4().hex[:8]}")
+    name: str = "Overlay 1"
+    visible: bool = True
+    locked: bool = False
+    opacity: float = 1.0
+    color: str = "#7C3AED"
+    clips: list[VisualClip] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        self.clamp()
+
+    def clamp(self) -> None:
+        self.id = str(self.id or f"vlayer_{uuid.uuid4().hex[:8]}").strip() or f"vlayer_{uuid.uuid4().hex[:8]}"
+        self.name = (str(self.name or "Overlay 1").strip() or "Overlay 1")[:48]
+        self.visible = bool(self.visible)
+        self.locked = bool(self.locked)
+        self.opacity = _clamp(self.opacity, 0.0, 1.0)
+        self.color = _clean_color(self.color, "#7C3AED")
+        norm_clips: list[VisualClip] = []
+        for clip in self.clips or []:
+            if isinstance(clip, VisualClip):
+                clip.clamp()
+                norm_clips.append(clip)
+            elif isinstance(clip, dict):
+                norm_clips.append(VisualClip.from_dict(clip))
+        self.clips = norm_clips
+
+    def update(self, patch: dict[str, Any]) -> None:
+        for key in ("name", "visible", "locked", "opacity", "color"):
+            if key in patch and patch[key] is not None:
+                setattr(self, key, patch[key])
+        self.clamp()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": str(self.id),
+            "name": str(self.name),
+            "visible": bool(self.visible),
+            "locked": bool(self.locked),
+            "opacity": round(float(self.opacity), 4),
+            "color": str(self.color),
+            "clips": [c.to_dict() for c in self.clips],
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> VisualLayer:
+        if not isinstance(data, dict):
+            return cls()
+        return cls(
+            id=str(data.get("id") or f"vlayer_{uuid.uuid4().hex[:8]}"),
+            name=str(data.get("name", "Overlay 1")),
+            visible=bool(data.get("visible", True)),
+            locked=bool(data.get("locked", False)),
+            opacity=float(data.get("opacity", 1.0)),
+            color=str(data.get("color") or "#7C3AED"),
+            clips=[VisualClip.from_dict(c) for c in (data.get("clips") or [])],
+        )
+
+
+@dataclass
+class CaptionBurnConfig:
+    enabled: bool = False
+    font_size: int = 42
+    color: str = "#FFFFFF"
+    bg_color: str = "#111118"
+    bg_opacity: float = 0.72
+    y_pos: float = 0.86
+    max_words_per_cue: int = 6
+
+    def __post_init__(self) -> None:
+        self.clamp()
+
+    def clamp(self) -> None:
+        self.enabled = bool(self.enabled)
+        self.font_size = int(round(_clamp(self.font_size, 12.0, 160.0)))
+        self.color = _clean_color(self.color, "#FFFFFF")
+        self.bg_color = _clean_color(self.bg_color, "#111118")
+        self.bg_opacity = _clamp(self.bg_opacity, 0.0, 1.0)
+        self.y_pos = _clamp(self.y_pos, 0.05, 0.98)
+        self.max_words_per_cue = int(round(_clamp(self.max_words_per_cue, 1.0, 20.0)))
+
+    def update(self, patch: dict[str, Any]) -> None:
+        for key in (
+            "enabled",
+            "font_size",
+            "color",
+            "bg_color",
+            "bg_opacity",
+            "y_pos",
+            "max_words_per_cue",
+        ):
+            if key in patch and patch[key] is not None:
+                setattr(self, key, patch[key])
+        self.clamp()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "enabled": bool(self.enabled),
+            "font_size": int(self.font_size),
+            "color": str(self.color),
+            "bg_color": str(self.bg_color),
+            "bg_opacity": round(float(self.bg_opacity), 4),
+            "y_pos": round(float(self.y_pos), 4),
+            "max_words_per_cue": int(self.max_words_per_cue),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> CaptionBurnConfig:
+        if not isinstance(data, dict):
+            return cls()
+        return cls(
+            enabled=bool(data.get("enabled", False)),
+            font_size=int(data.get("font_size", 42) or 42),
+            color=str(data.get("color", "#FFFFFF")),
+            bg_color=str(data.get("bg_color", "#111118")),
+            bg_opacity=float(data.get("bg_opacity", 0.72)),
+            y_pos=float(data.get("y_pos", 0.86)),
+            max_words_per_cue=int(data.get("max_words_per_cue", 6) or 6),
+        )
+
+
+@dataclass
 class Project:
     project_id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     version: str = "2.0"
@@ -594,6 +1298,12 @@ class Project:
     main_audio_muted: bool = False
     main_audio_solo: bool = False
     main_mastering: MasteringConfig = field(default_factory=MasteringConfig)
+    sequence: SequenceSettings = field(default_factory=SequenceSettings)
+    main_video_transform: MainVideoTransform = field(default_factory=MainVideoTransform)
+    main_video_linked: bool = True
+    media_library: list[MediaAsset] = field(default_factory=list)
+    visual_layers: list[VisualLayer] = field(default_factory=list)
+    caption_burn: CaptionBurnConfig = field(default_factory=CaptionBurnConfig)
     undo_stack: list[dict[str, Any]] = field(default_factory=list)
     redo_stack: list[dict[str, Any]] = field(default_factory=list)
 
@@ -740,6 +1450,12 @@ class Project:
             "main_audio_muted": bool(self.main_audio_muted),
             "main_audio_solo": bool(self.main_audio_solo),
             "main_mastering": self.main_mastering.to_dict(),
+            "sequence": self.sequence.to_dict(),
+            "main_video_transform": self.main_video_transform.to_dict(),
+            "main_video_linked": bool(self.main_video_linked),
+            "media_library": [a.to_dict() for a in self.media_library],
+            "visual_layers": [l.to_dict() for l in self.visual_layers],
+            "caption_burn": self.caption_burn.to_dict(),
             "can_undo": bool(self.undo_stack),
             "can_redo": bool(self.redo_stack),
         }
@@ -768,6 +1484,12 @@ class Project:
             main_audio_muted=bool(data.get("main_audio_muted", False)),
             main_audio_solo=bool(data.get("main_audio_solo", False)),
             main_mastering=MasteringConfig.from_dict(data.get("main_mastering")),
+            sequence=SequenceSettings.from_dict(data.get("sequence")),
+            main_video_transform=MainVideoTransform.from_dict(data.get("main_video_transform")),
+            main_video_linked=bool(data.get("main_video_linked", True)),
+            media_library=[MediaAsset.from_dict(a) for a in (data.get("media_library") or [])],
+            visual_layers=[VisualLayer.from_dict(l) for l in (data.get("visual_layers") or [])],
+            caption_burn=CaptionBurnConfig.from_dict(data.get("caption_burn")),
             undo_stack=list(data.get("undo_stack", [])),
             redo_stack=list(data.get("redo_stack", [])),
         )

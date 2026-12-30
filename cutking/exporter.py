@@ -1142,7 +1142,17 @@ def export_media(
         else []
     )
     apply_beeps = include_audio and bool(mapped_beeps)
-    has_postpass = apply_norm or apply_beeps or apply_multitrack
+    from cutking import visual_exporter
+
+    apply_visuals = include_video and visual_exporter.has_visual_edits(project)
+    has_audio_postpass = apply_norm or apply_beeps or apply_multitrack
+    has_postpass = has_audio_postpass or apply_visuals
+    seq_cfg = getattr(project, "sequence", None)
+    seq_has_explicit_size = bool(
+        seq_cfg is not None
+        and (int(getattr(seq_cfg, "width", 0) or 0) > 0 or int(getattr(seq_cfg, "height", 0) or 0) > 0)
+    )
+    eff_scale_height = None if (apply_visuals and seq_has_explicit_size) else (scale_height if include_video else None)
 
     total_frames = sum(ef - sf for sf, ef in frame_segments)
     total_expected_dur = total_frames / fps
@@ -1172,7 +1182,7 @@ def export_media(
                 include_video=include_video,
                 include_audio=include_audio,
                 fade_ms=eff_fade_ms,
-                scale_height=scale_height if include_video else None,
+                scale_height=eff_scale_height,
             )
             script_file = tmp_dir / "filter_complex.ffscript"
             script_file.write_text(script_text, encoding="utf-8")
@@ -1245,7 +1255,7 @@ def export_media(
                     include_video=include_video,
                     include_audio=include_audio,
                     fade_ms=eff_fade_ms,
-                    scale_height=scale_height if include_video else None,
+                    scale_height=eff_scale_height,
                 )
                 script_file = tmp_dir / f"chunk_{c_idx}.ffscript"
                 script_file.write_text(script_text, encoding="utf-8")
@@ -1347,7 +1357,7 @@ def export_media(
         if apply_norm:
             norm_target = (
                 (tmp_dir / f"post_norm.{out_fmt}")
-                if (apply_beeps or apply_multitrack)
+                if (apply_beeps or apply_multitrack or apply_visuals)
                 else dst
             )
             _apply_audio_norm_postpass(
@@ -1364,7 +1374,11 @@ def export_media(
             cur_media = norm_target
 
         if apply_beeps:
-            beep_target = (tmp_dir / f"post_beep.{out_fmt}") if apply_multitrack else dst
+            beep_target = (
+                (tmp_dir / f"post_beep.{out_fmt}")
+                if (apply_multitrack or apply_visuals)
+                else dst
+            )
             _apply_censor_beeps_postpass(
                 cur_media,
                 beep_target,
@@ -1382,9 +1396,10 @@ def export_media(
             cur_media = beep_target
 
         if apply_multitrack:
+            mix_target = (tmp_dir / f"post_mix.{out_fmt}") if apply_visuals else dst
             _mix_multitrack_audio_postpass(
                 cur_media,
-                dst,
+                mix_target,
                 project=project,
                 main_active=main_active,
                 active_layers=active_layers,
@@ -1395,6 +1410,23 @@ def export_media(
                 tmp_dir=tmp_dir,
                 progress_cb=progress_cb,
                 cancel_event=cancel_event,
+            )
+            cur_media = mix_target
+
+        if apply_visuals:
+            vis_base = 94.0 if has_audio_postpass else 86.0
+            vis_span = 5.5 if has_audio_postpass else 13.0
+            visual_exporter.render_visual_composition(
+                cur_media,
+                dst,
+                project=project,
+                out_fmt=out_fmt,
+                expected_duration=total_expected_dur,
+                hw_encoder=active_hw_enc,
+                progress_cb=progress_cb,
+                cancel_event=cancel_event,
+                progress_base=vis_base,
+                progress_span=vis_span,
             )
 
     try:

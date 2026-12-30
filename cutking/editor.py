@@ -12,10 +12,17 @@ import numpy as np
 from cutking.models import (
     AudioClip,
     AudioLayer,
+    CaptionBurnConfig,
     CutRange,
     DEFAULT_LAYER_COLORS,
+    DEFAULT_VISUAL_LAYER_COLORS,
+    MainVideoTransform,
+    MediaAsset,
     Project,
+    SequenceSettings,
     VALID_CUT_KINDS,
+    VisualClip,
+    VisualLayer,
     Word,
     merge_intervals,
 )
@@ -61,6 +68,12 @@ def _snapshot(project: Project) -> dict[str, Any]:
         "main_audio_muted": bool(project.main_audio_muted),
         "main_audio_solo": bool(project.main_audio_solo),
         "main_mastering": project.main_mastering.to_dict(),
+        "sequence": project.sequence.to_dict(),
+        "main_video_transform": project.main_video_transform.to_dict(),
+        "main_video_linked": bool(project.main_video_linked),
+        "media_library": [a.to_dict() for a in project.media_library],
+        "visual_layers": [l.to_dict() for l in project.visual_layers],
+        "caption_burn": project.caption_burn.to_dict(),
     }
 
 
@@ -90,6 +103,18 @@ def _restore_snapshot(project: Project, snap: dict[str, Any]) -> None:
         project.main_audio_solo = bool(snap.get("main_audio_solo", False))
     if "main_mastering" in snap:
         project.main_mastering = MasteringConfig.from_dict(snap.get("main_mastering"))
+    if "sequence" in snap:
+        project.sequence = SequenceSettings.from_dict(snap.get("sequence"))
+    if "main_video_transform" in snap:
+        project.main_video_transform = MainVideoTransform.from_dict(snap.get("main_video_transform"))
+    if "main_video_linked" in snap:
+        project.main_video_linked = bool(snap.get("main_video_linked", True))
+    if "media_library" in snap:
+        project.media_library = [MediaAsset.from_dict(a) for a in (snap.get("media_library") or [])]
+    if "visual_layers" in snap:
+        project.visual_layers = [VisualLayer.from_dict(l) for l in (snap.get("visual_layers") or [])]
+    if "caption_burn" in snap:
+        project.caption_burn = CaptionBurnConfig.from_dict(snap.get("caption_burn"))
 
 
 def _push_undo(project: Project) -> None:
@@ -1655,3 +1680,362 @@ def delete_audio_clip(project: Project, layer_id: str, clip_id: str) -> Optional
             _push_undo(project)
             return layer.clips.pop(idx)
     return None
+
+
+# ---------------------------------------------------------------------------
+# Visual Editing, Sequence, Media Library & Caption Burn helpers (all undoable)
+# ---------------------------------------------------------------------------
+
+
+def update_sequence(project: Project, patch: dict[str, Any]) -> SequenceSettings:
+    _push_undo(project)
+    project.sequence.update(patch or {})
+    return project.sequence
+
+
+def update_main_video_transform(project: Project, patch: dict[str, Any]) -> MainVideoTransform:
+    _push_undo(project)
+    project.main_video_transform.update(patch or {})
+    return project.main_video_transform
+
+
+def set_main_video_linked(project: Project, linked: bool) -> bool:
+    bval = bool(linked)
+    if bool(project.main_video_linked) != bval:
+        _push_undo(project)
+        project.main_video_linked = bval
+    return project.main_video_linked
+
+
+def update_caption_burn(project: Project, patch: dict[str, Any]) -> CaptionBurnConfig:
+    _push_undo(project)
+    project.caption_burn.update(patch or {})
+    return project.caption_burn
+
+
+def add_media_asset(project: Project, asset: MediaAsset) -> MediaAsset:
+    _push_undo(project)
+    asset.clamp()
+    project.media_library.append(asset)
+    return asset
+
+
+def remove_media_asset(project: Project, asset_id: str) -> Optional[MediaAsset]:
+    for idx, asset in enumerate(project.media_library):
+        if asset.id == asset_id:
+            _push_undo(project)
+            return project.media_library.pop(idx)
+    return None
+
+
+def _next_visual_layer_name(project: Project) -> str:
+    used = {l.name.lower() for l in project.visual_layers}
+    idx = len(project.visual_layers) + 1
+    while f"overlay {idx}" in used:
+        idx += 1
+    return f"Overlay {idx}"
+
+
+def find_visual_layer(project: Project, layer_id: str) -> Optional[VisualLayer]:
+    for layer in project.visual_layers:
+        if layer.id == layer_id:
+            return layer
+    return None
+
+
+def add_visual_layer(
+    project: Project,
+    name: Optional[str] = None,
+    color: Optional[str] = None,
+) -> VisualLayer:
+    _push_undo(project)
+    layer_name = (str(name).strip() if name else "") or _next_visual_layer_name(project)
+    layer_color = color or DEFAULT_VISUAL_LAYER_COLORS[
+        len(project.visual_layers) % len(DEFAULT_VISUAL_LAYER_COLORS)
+    ]
+    layer = VisualLayer(name=layer_name, color=layer_color)
+    project.visual_layers.append(layer)
+    return layer
+
+
+def update_visual_layer(project: Project, layer_id: str, patch: dict[str, Any]) -> bool:
+    layer = find_visual_layer(project, layer_id)
+    if layer is None:
+        return False
+    _push_undo(project)
+    layer.update(patch or {})
+    return True
+
+
+def delete_visual_layer(project: Project, layer_id: str) -> Optional[VisualLayer]:
+    for idx, layer in enumerate(project.visual_layers):
+        if layer.id == layer_id:
+            _push_undo(project)
+            return project.visual_layers.pop(idx)
+    return None
+
+
+def reorder_visual_layer(project: Project, layer_id: str, direction: str) -> bool:
+    idx = next((i for i, l in enumerate(project.visual_layers) if l.id == layer_id), None)
+    if idx is None:
+        return False
+    d = str(direction or "").strip().lower()
+    if d == "up" and idx > 0:
+        _push_undo(project)
+        project.visual_layers[idx - 1], project.visual_layers[idx] = (
+            project.visual_layers[idx],
+            project.visual_layers[idx - 1],
+        )
+        return True
+    if d == "down" and idx < len(project.visual_layers) - 1:
+        _push_undo(project)
+        project.visual_layers[idx + 1], project.visual_layers[idx] = (
+            project.visual_layers[idx],
+            project.visual_layers[idx + 1],
+        )
+        return True
+    return False
+
+
+def _find_linked_audio(
+    project: Project,
+    clip: VisualClip,
+) -> tuple[Optional[AudioLayer], Optional[int], Optional[AudioClip]]:
+    if not clip.linked_audio_layer_id or not clip.linked_audio_clip_id:
+        return None, None, None
+    alayer = find_audio_layer(project, clip.linked_audio_layer_id)
+    if alayer is None:
+        return None, None, None
+    for idx, aclip in enumerate(alayer.clips):
+        if aclip.id == clip.linked_audio_clip_id:
+            return alayer, idx, aclip
+    return alayer, None, None
+
+
+def add_visual_clip(project: Project, layer_id: str, clip: VisualClip) -> Optional[VisualClip]:
+    layer = find_visual_layer(project, layer_id)
+    if layer is None:
+        return None
+    _push_undo(project)
+    clip.clamp()
+    layer.clips.append(clip)
+    return clip
+
+
+def update_visual_clip(
+    project: Project,
+    layer_id: str,
+    clip_id: str,
+    patch: dict[str, Any],
+) -> Optional[VisualClip]:
+    src_layer = find_visual_layer(project, layer_id)
+    if src_layer is None:
+        return None
+    clip_idx = next((i for i, c in enumerate(src_layer.clips) if c.id == clip_id), None)
+    if clip_idx is None:
+        return None
+
+    patch = patch or {}
+    target_layer_id = patch.get("target_layer_id")
+    dst_layer = src_layer
+    if target_layer_id and target_layer_id != layer_id:
+        cand = find_visual_layer(project, str(target_layer_id))
+        if cand is None:
+            return None
+        dst_layer = cand
+
+    _push_undo(project)
+    clip = src_layer.clips[clip_idx]
+    old_start = clip.start_sec
+    old_trim_in = clip.trim_in_sec
+    old_trim_out = clip.trim_out_sec
+    old_linked_layer_id = clip.linked_audio_layer_id
+    old_linked_clip_id = clip.linked_audio_clip_id
+
+    clip.update(patch)
+    if (
+        clip.kind == "video"
+        and clip.source_duration_sec > 0.0
+        and ("trim_in_sec" in patch or "trim_out_sec" in patch)
+        and "duration_sec" not in patch
+        and clip.trim_out_sec > clip.trim_in_sec
+    ):
+        clip.duration_sec = max(0.1, clip.trim_out_sec - clip.trim_in_sec)
+        clip.clamp()
+
+    # Sync linked AudioClip timing if still linked and start/trim changed.
+    start_changed = "start_sec" in patch and patch["start_sec"] is not None and abs(clip.start_sec - old_start) > 1e-6
+    trim_in_changed = "trim_in_sec" in patch and patch["trim_in_sec"] is not None and abs(clip.trim_in_sec - old_trim_in) > 1e-6
+    trim_out_changed = "trim_out_sec" in patch and patch["trim_out_sec"] is not None and abs(clip.trim_out_sec - old_trim_out) > 1e-6
+    if (
+        (start_changed or trim_in_changed or trim_out_changed)
+        and clip.linked_audio_layer_id
+        and clip.linked_audio_clip_id
+        and clip.linked_audio_layer_id == old_linked_layer_id
+        and clip.linked_audio_clip_id == old_linked_clip_id
+    ):
+        _, _, aclip = _find_linked_audio(project, clip)
+        if aclip is not None:
+            if start_changed:
+                aclip.start_sec = clip.start_sec
+            if trim_in_changed:
+                aclip.trim_in_sec = clip.trim_in_sec
+            if trim_out_changed:
+                aclip.trim_out_sec = clip.trim_out_sec
+            aclip.clamp()
+
+    if dst_layer is not src_layer:
+        src_layer.clips.pop(clip_idx)
+        dst_layer.clips.append(clip)
+    return clip
+
+
+def split_visual_clip(
+    project: Project,
+    layer_id: str,
+    clip_id: str,
+    split_time_sec: float,
+) -> Optional[tuple[VisualClip, VisualClip]]:
+    layer = find_visual_layer(project, layer_id)
+    if layer is None:
+        return None
+    clip_idx = next((i for i, c in enumerate(layer.clips) if c.id == clip_id), None)
+    if clip_idx is None:
+        return None
+
+    clip = layer.clips[clip_idx]
+    t = float(split_time_sec)
+    offset = t - clip.start_sec
+    if offset < 0.1 or offset > clip.duration_sec - 0.1:
+        return None
+
+    _push_undo(project)
+    orig_dur = clip.duration_sec
+    orig_trim_in = clip.trim_in_sec
+    orig_trim_out = clip.trim_out_sec
+    orig_kfs = [kf.to_dict() for kf in clip.keyframes]
+
+    right = VisualClip.from_dict(clip.to_dict())
+    right.id = f"vclip_{uuid.uuid4().hex[:8]}"
+    right.start_sec = t
+    right.duration_sec = orig_dur - offset
+    right.transition_in = "none"
+    right.pinned_word_id = None
+    right.linked_audio_layer_id = None
+    right.linked_audio_clip_id = None
+
+    clip.duration_sec = offset
+    clip.transition_out = "none"
+
+    if clip.kind == "video" and clip.source_duration_sec > 0.0:
+        split_trim = min(clip.source_duration_sec, orig_trim_in + offset)
+        clip.trim_out_sec = split_trim
+        right.trim_in_sec = split_trim
+        right.trim_out_sec = orig_trim_out
+
+    left_kfs = []
+    right_kfs = []
+    for kf_dict in orig_kfs:
+        kt = float(kf_dict.get("time_offset_sec", 0.0))
+        if kt <= offset:
+            left_kfs.append(kf_dict)
+        if kt >= offset:
+            shifted = dict(kf_dict)
+            shifted["time_offset_sec"] = max(0.0, kt - offset)
+            right_kfs.append(shifted)
+    clip.keyframes = left_kfs
+    right.keyframes = right_kfs
+
+    # Split linked AudioClip if present and split timestamp falls inside it.
+    alayer, a_idx, aclip = _find_linked_audio(project, clip)
+    if alayer is not None and a_idx is not None and aclip is not None:
+        a_offset = t - aclip.start_sec
+        a_eff_dur = aclip.effective_duration()
+        if 0.05 <= a_offset <= a_eff_dur - 0.05:
+            orig_a_out = aclip.trim_out_sec if aclip.trim_out_sec > aclip.trim_in_sec else aclip.duration_sec
+            split_a_trim = aclip.trim_in_sec + a_offset
+            right_aclip = AudioClip(
+                id=f"clip_{uuid.uuid4().hex[:8]}",
+                media_path=aclip.media_path,
+                name=aclip.name,
+                start_sec=t,
+                duration_sec=aclip.duration_sec,
+                trim_in_sec=split_a_trim,
+                trim_out_sec=orig_a_out,
+                fade_in_ms=0.0,
+                fade_out_ms=aclip.fade_out_ms,
+                peak_db=aclip.peak_db,
+            )
+            aclip.trim_out_sec = split_a_trim
+            aclip.fade_out_ms = 0.0
+            aclip.clamp()
+            right_aclip.clamp()
+            alayer.clips.insert(a_idx + 1, right_aclip)
+            right.linked_audio_layer_id = alayer.id
+            right.linked_audio_clip_id = right_aclip.id
+
+    clip.clamp()
+    right.clamp()
+    layer.clips.insert(clip_idx + 1, right)
+    return (clip, right)
+
+
+def duplicate_visual_clip(
+    project: Project,
+    layer_id: str,
+    clip_id: str,
+) -> Optional[VisualClip]:
+    layer = find_visual_layer(project, layer_id)
+    if layer is None:
+        return None
+    clip_idx = next((i for i, c in enumerate(layer.clips) if c.id == clip_id), None)
+    if clip_idx is None:
+        return None
+
+    _push_undo(project)
+    orig = layer.clips[clip_idx]
+    copy = VisualClip.from_dict(orig.to_dict())
+    copy.id = f"vclip_{uuid.uuid4().hex[:8]}"
+    copy.start_sec = orig.start_sec + orig.duration_sec
+    copy.linked_audio_layer_id = None
+    copy.linked_audio_clip_id = None
+    copy.pinned_word_id = None
+    copy.clamp()
+    layer.clips.insert(clip_idx + 1, copy)
+    return copy
+
+
+def delete_visual_clip(
+    project: Project,
+    layer_id: str,
+    clip_id: str,
+    include_linked: bool = False,
+) -> Optional[VisualClip]:
+    layer = find_visual_layer(project, layer_id)
+    if layer is None:
+        return None
+    for idx, clip in enumerate(layer.clips):
+        if clip.id == clip_id:
+            _push_undo(project)
+            removed = layer.clips.pop(idx)
+            if include_linked and removed.linked_audio_layer_id and removed.linked_audio_clip_id:
+                alayer, a_idx, _ = _find_linked_audio(project, removed)
+                if alayer is not None and a_idx is not None:
+                    alayer.clips.pop(a_idx)
+            return removed
+    return None
+
+
+def unlink_visual_clip(project: Project, layer_id: str, clip_id: str) -> bool:
+    layer = find_visual_layer(project, layer_id)
+    if layer is None:
+        return False
+    for clip in layer.clips:
+        if clip.id == clip_id:
+            if not clip.linked_audio_layer_id and not clip.linked_audio_clip_id:
+                return False
+            _push_undo(project)
+            clip.linked_audio_layer_id = None
+            clip.linked_audio_clip_id = None
+            return True
+    return False

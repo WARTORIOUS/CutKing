@@ -50,6 +50,7 @@ datas = [
     (str(ROOT / "cutking" / "static"), "cutking/static"),
     (str(ROOT / "cutking" / "data" / "_lexicon.dat"), "cutking/data"),
     (str(ROOT / "assets" / "cutking.ico"), "assets"),
+    (str(ROOT / "assets" / "stickers"), "assets/stickers"),
 ]
 datas += collect_data_files("faster_whisper")
 
@@ -87,7 +88,14 @@ hiddenimports = [
     "cutking.paths",
     "cutking.profanity",
     "cutking.profiles",
+    "cutking.stickers",
     "cutking.transcribe",
+    "cutking.visual_exporter",
+    "PIL",
+    "PIL.Image",
+    "PIL.ImageDraw",
+    "PIL.ImageFont",
+    "PIL.ImageFilter",
 ]
 if IS_WIN:
     hiddenimports += ["webview.platforms.edgechromium", "clr", "pythonnet"]

@@ -19,7 +19,7 @@ from typing import Any, Iterator, Optional
 
 import numpy as np
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -32,9 +32,10 @@ from cutking import (
     paths,
     profanity,
     profiles,
+    stickers,
     transcribe,
 )
-from cutking.models import AudioClip, EditSettings, Project
+from cutking.models import AudioClip, EditSettings, MediaAsset, Project, VisualClip
 
 APP_NAME = "CutKing"
 APP_VERSION = "2.9.0"
@@ -54,7 +55,19 @@ _EXTRA_MIME_TYPES = {
     ".m4a": "audio/mp4",
     ".ogg": "audio/ogg",
     ".flac": "audio/flac",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".bmp": "image/bmp",
+    ".svg": "image/svg+xml",
 }
+
+_IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"})
+_VIDEO_EXTENSIONS = frozenset({".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"})
+_VISUAL_FILE_FILTER = "*.png *.jpg *.jpeg *.webp *.gif *.bmp *.mp4 *.mov *.mkv *.webm *.avi *.m4v"
+_VISUAL_FILE_FILTER_SEMICOLON = "*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.mp4;*.mov;*.mkv;*.webm;*.avi;*.m4v"
 
 DEFAULT_UI_PREFS: dict[str, Any] = {
     "theme": "classic-paper",
@@ -156,6 +169,8 @@ class AppState:
         self.waveform_cache: dict[str, dict[str, Any]] = {}
         self.clip_media_map: dict[str, str] = {}
         self.clip_waveform_cache: dict[str, dict[str, Any]] = {}
+        self.asset_media_map: dict[str, str] = {}
+        self.asset_thumb_cache: dict[str, bytes] = {}
         self.temp_wavs: dict[str, str] = {}
         self.temp_dirs: list[str] = []
         self.jobs: dict[str, JobRecord] = {}
@@ -322,6 +337,60 @@ class AudioClipUpdateRequest(BaseModel):
     fade_out_ms: Optional[float] = None
     name: Optional[str] = None
     target_layer_id: Optional[str] = None
+
+
+class SequencePatchRequest(BaseModel):
+    sequence: Optional[dict[str, Any]] = None
+    main_video_transform: Optional[dict[str, Any]] = None
+    main_video_linked: Optional[bool] = None
+    caption_burn: Optional[dict[str, Any]] = None
+
+
+class VisualLayerCreateRequest(BaseModel):
+    name: Optional[str] = None
+    color: Optional[str] = None
+
+
+class VisualLayerUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    visible: Optional[bool] = None
+    locked: Optional[bool] = None
+    opacity: Optional[float] = None
+    color: Optional[str] = None
+
+
+class VisualLayerReorderRequest(BaseModel):
+    layer_id: str
+    direction: str
+
+
+class VisualClipAddRequest(BaseModel):
+    kind: str = "image"
+    path: Optional[str] = None
+    asset_id: Optional[str] = None
+    sticker_name: Optional[str] = None
+    name: Optional[str] = None
+    start_sec: float = 0.0
+    duration_sec: Optional[float] = None
+    x: Optional[float] = None
+    y: Optional[float] = None
+    scale: Optional[float] = None
+    rotation: Optional[float] = None
+    opacity: Optional[float] = None
+    text_content: Optional[str] = None
+    text_style: Optional[dict[str, Any]] = None
+    link_audio: bool = True
+    pinned_word_id: Optional[int] = None
+
+
+class VisualClipSplitRequest(BaseModel):
+    split_time_sec: float
+
+
+class VisualUnlinkRequest(BaseModel):
+    target: str = "clip"
+    layer_id: Optional[str] = None
+    clip_id: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------
@@ -585,6 +654,15 @@ def _run_webview_dialog(window: Any, action: str, **kwargs: Any) -> Optional[str
                     "All files (*.*)",
                 ),
             )
+        elif action == "open_visual":
+            res = window.create_file_dialog(
+                open_type,
+                allow_multiple=False,
+                file_types=(
+                    f"Visual media ({_VISUAL_FILE_FILTER_SEMICOLON})",
+                    "All files (*.*)",
+                ),
+            )
         elif action == "open_project":
             res = window.create_file_dialog(
                 open_type,
@@ -633,6 +711,8 @@ def _run_macos_osascript_dialog(action: str, **kwargs: Any) -> str:
         script = 'POSIX path of (choose file with prompt "Open Video or Audio File")'
     elif action == "open_audio":
         script = 'POSIX path of (choose file with prompt "Add Music or Sound Layer Audio")'
+    elif action == "open_visual":
+        script = 'POSIX path of (choose file with prompt "Add Image or Video Overlay")'
     elif action == "open_project":
         script = 'POSIX path of (choose file with prompt "Open CutKing Project")'
     elif action == "save_project":
@@ -701,6 +781,22 @@ def _run_linux_cli_dialog(action: str, **kwargs: Any) -> Optional[str]:
                 "--getopenfilename",
                 ".",
                 "Audio files (*.mp3 *.wav *.m4a *.flac *.ogg *.aac *.opus *.mp4 *.mov *.mkv *.webm)",
+            ]
+    elif action == "open_visual":
+        if zenity:
+            cmd = [
+                zenity,
+                "--file-selection",
+                "--title=Add Image or Video Overlay",
+                f"--file-filter=Visual media | {_VISUAL_FILE_FILTER}",
+                "--file-filter=All files | *",
+            ]
+        else:
+            cmd = [
+                str(kdialog),
+                "--getopenfilename",
+                ".",
+                f"Visual media ({_VISUAL_FILE_FILTER})",
             ]
     elif action == "open_project":
         if zenity:
@@ -830,6 +926,15 @@ def _run_tk_dialog(action: str, **kwargs: Any) -> str:
                         ("All files", "*.*"),
                     ],
                 )
+            elif action == "open_visual":
+                path = filedialog.askopenfilename(
+                    parent=root,
+                    title="Add Image or Video Overlay",
+                    filetypes=[
+                        ("Visual media", _VISUAL_FILE_FILTER),
+                        ("All files", "*.*"),
+                    ],
+                )
             elif action == "open_project":
                 path = filedialog.askopenfilename(
                     parent=root,
@@ -882,6 +987,167 @@ def _run_tk_dialog(action: str, **kwargs: Any) -> str:
     if result["error"] is not None:
         raise RuntimeError(result["error"])
     return result["path"]
+
+
+def _open_folder_cross_platform(folder: Path) -> str:
+    norm = os.path.normpath(str(folder.resolve()))
+    if any(ch in norm for ch in ('"', "\r", "\n")):
+        raise HTTPException(status_code=400, detail="Invalid characters in path.")
+    if sys.platform.startswith("win"):
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        subprocess.Popen(f'explorer.exe "{norm}"', creationflags=creationflags)
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", norm])
+    else:
+        opener = shutil.which("xdg-open")
+        if opener:
+            subprocess.Popen([opener, norm])
+    return norm
+
+
+def _probe_media_asset(raw_path: str) -> MediaAsset:
+    """Probe a local image, video, or audio file into a ``MediaAsset``."""
+    path = Path(raw_path).expanduser()
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f"Media file not found: {raw_path}")
+    resolved = str(path.resolve())
+    ext = path.suffix.lower()
+
+    if ext in _IMAGE_EXTENSIONS:
+        try:
+            from PIL import Image
+
+            with Image.open(resolved) as img:
+                w, h = img.size
+            return MediaAsset(
+                id=f"asset_{uuid.uuid4().hex[:8]}",
+                name=path.name,
+                path=resolved,
+                kind="image",
+                duration_sec=0.0,
+                width=int(w),
+                height=int(h),
+                fps=0.0,
+                has_audio=False,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Failed to read image: {exc}") from exc
+
+    try:
+        info = media.probe_media(resolved)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to probe media: {exc}") from exc
+
+    if info.has_video:
+        kind = "video"
+    elif info.has_audio:
+        kind = "audio"
+    else:
+        try:
+            from PIL import Image
+
+            with Image.open(resolved) as img:
+                w, h = img.size
+            return MediaAsset(
+                id=f"asset_{uuid.uuid4().hex[:8]}",
+                name=path.name,
+                path=resolved,
+                kind="image",
+                duration_sec=0.0,
+                width=int(w),
+                height=int(h),
+                fps=0.0,
+                has_audio=False,
+            )
+        except Exception:
+            raise HTTPException(status_code=400, detail="Unsupported or empty media file.")
+
+    return MediaAsset(
+        id=f"asset_{uuid.uuid4().hex[:8]}",
+        name=path.name,
+        path=resolved,
+        kind=kind,
+        duration_sec=float(info.duration or 0.0),
+        width=int(info.width or 0),
+        height=int(info.height or 0),
+        fps=float(info.fps or 0.0),
+        has_audio=bool(info.has_audio),
+    )
+
+
+def _find_existing_asset_by_path(project: Project, resolved_path: str) -> Optional[MediaAsset]:
+    norm = os.path.normcase(os.path.normpath(resolved_path))
+    for asset in project.media_library:
+        if asset.path and os.path.normcase(os.path.normpath(asset.path)) == norm:
+            return asset
+    return None
+
+
+def _render_audio_thumb_png(width: int = 240, height: int = 135) -> bytes:
+    import io
+    from PIL import Image, ImageDraw
+
+    img = Image.new("RGBA", (width, height), (36, 26, 62, 255))
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle([6, 6, width - 6, height - 6], radius=14, fill=(56, 36, 98, 255))
+    bar_heights = [16, 34, 58, 42, 74, 52, 82, 46, 64, 32, 48, 20]
+    total_w = len(bar_heights) * 12
+    x0 = (width - total_w) // 2 + 3
+    cy = height // 2
+    for i, bh in enumerate(bar_heights):
+        x = x0 + i * 12
+        draw.rounded_rectangle([x, cy - bh // 2, x + 7, cy + bh // 2], radius=3, fill=(196, 174, 255, 255))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _generate_asset_thumbnail_png(asset: MediaAsset, src_path: str) -> bytes:
+    import io
+    from PIL import Image
+
+    max_size = (240, 135)
+    if asset.kind == "audio":
+        return _render_audio_thumb_png(*max_size)
+
+    ext = Path(src_path).suffix.lower()
+    if asset.kind in {"image", "sticker"} or ext in _IMAGE_EXTENSIONS:
+        with Image.open(src_path) as img:
+            rgba = img.convert("RGBA")
+            rgba.thumbnail(max_size, Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            rgba.save(buf, format="PNG")
+            return buf.getvalue()
+
+    ffmpeg_exe = shutil.which("ffmpeg") or "ffmpeg"
+    for ss in ("0.1", "0"):
+        cmd = [
+            ffmpeg_exe,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            ss,
+            "-i",
+            src_path,
+            "-vframes",
+            "1",
+            "-vf",
+            "scale=240:135:force_original_aspect_ratio=decrease",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "png",
+            "-",
+        ]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, timeout=15)
+            if proc.returncode == 0 and proc.stdout:
+                return proc.stdout
+        except Exception:
+            continue
+
+    return _render_audio_thumb_png(*max_size)
 
 
 def _open_project_from_media(state: AppState, raw_path: str) -> dict[str, Any]:
@@ -1144,6 +1410,14 @@ def create_app(
         except Exception as exc:
             return JSONResponse({"path": "", "error": str(exc)}, status_code=503)
 
+    @app.post("/api/dialog/open-visual")
+    def api_dialog_open_visual() -> Response:
+        try:
+            path = _run_native_dialog("open_visual")
+            return JSONResponse({"path": path})
+        except Exception as exc:
+            return JSONResponse({"path": "", "error": str(exc)}, status_code=503)
+
     @app.post("/api/dialog/open-project")
     def api_dialog_open_project() -> Response:
         try:
@@ -1239,11 +1513,29 @@ def create_app(
                     )
                     if clip.peak_db is None and c_entry.get("peak_db") is not None:
                         clip.peak_db = c_entry["peak_db"]
+        hydrated_assets: dict[str, str] = {}
+        for asset in project.media_library:
+            if not asset.path:
+                continue
+            ap = Path(asset.path)
+            if ap.is_file():
+                resolved_ap = str(ap.resolve())
+                asset.path = resolved_ap
+                hydrated_assets[asset.id] = resolved_ap
+        for vlayer in project.visual_layers:
+            for vclip in vlayer.clips:
+                if vclip.media_path:
+                    vp = Path(vclip.media_path)
+                    if vp.is_file():
+                        vclip.media_path = str(vp.resolve())
         with state.lock:
             state.project = project
             state.project_path = str(proj_path.resolve())
             state.media_map[project.project_id] = project.source_path
             state.waveform_cache[project.project_id] = wf_entry
+            state.asset_media_map.clear()
+            state.asset_media_map.update(hydrated_assets)
+            state.asset_thumb_cache.clear()
             return _serialize_project_payload(state, project, include_waveform=True)
 
     # --- Media streaming (HTTP 206 byte ranges) ---
@@ -1255,6 +1547,474 @@ def create_app(
         if not src_path or not os.path.isfile(src_path):
             raise HTTPException(status_code=404, detail="Media not found for project.")
         return _stream_file_response(src_path, request)
+
+    # --- Stickers ---
+
+    @app.get("/api/stickers")
+    def api_stickers_list() -> dict[str, Any]:
+        return stickers.get_stickers_payload()
+
+    @app.get("/api/stickers/file/{filename}")
+    def api_stickers_file(filename: str) -> Response:
+        resolved = stickers.resolve_sticker_path(filename)
+        if resolved is None or not resolved.is_file():
+            raise HTTPException(status_code=404, detail="Sticker not found.")
+        return FileResponse(str(resolved), media_type=_guess_mime_type(str(resolved)))
+
+    @app.post("/api/stickers/open-folder")
+    def api_stickers_open_folder() -> dict[str, Any]:
+        folder = stickers.user_stickers_dir(create=True)
+        norm = _open_folder_cross_platform(folder)
+        return {"path": norm}
+
+    # --- Sequence Settings, Main Video Transform & Caption Burn ---
+
+    @app.patch("/api/sequence")
+    def api_sequence_update(body: SequencePatchRequest) -> dict[str, Any]:
+        with state.lock:
+            project = _require_project(state)
+            if body.sequence is not None:
+                editor.update_sequence(project, body.sequence)
+            if body.main_video_transform is not None:
+                editor.update_main_video_transform(project, body.main_video_transform)
+            if body.main_video_linked is not None:
+                editor.set_main_video_linked(project, body.main_video_linked)
+            if body.caption_burn is not None:
+                editor.update_caption_burn(project, body.caption_burn)
+            return _serialize_project_payload(state, project)
+
+    # --- Media Library ---
+
+    @app.get("/api/media-library")
+    def api_media_library_list() -> dict[str, Any]:
+        with state.lock:
+            project = _require_project(state)
+            return {"assets": [a.to_dict() for a in project.media_library]}
+
+    @app.post("/api/media-library/import")
+    def api_media_library_import(body: PathRequest) -> dict[str, Any]:
+        probed = _probe_media_asset(body.path)
+        with state.lock:
+            project = _require_project(state)
+            existing = _find_existing_asset_by_path(project, probed.path)
+            if existing is not None:
+                state.asset_media_map[existing.id] = existing.path
+                payload = _serialize_project_payload(state, project)
+                payload["added_asset_id"] = existing.id
+                return payload
+            added = editor.add_media_asset(project, probed)
+            state.asset_media_map[added.id] = added.path
+            payload = _serialize_project_payload(state, project)
+            payload["added_asset_id"] = added.id
+            return payload
+
+    @app.delete("/api/media-library/{asset_id}")
+    def api_media_library_delete(asset_id: str) -> dict[str, Any]:
+        with state.lock:
+            project = _require_project(state)
+            removed = editor.remove_media_asset(project, asset_id)
+            if removed is None:
+                raise HTTPException(status_code=404, detail=f"Media asset not found: {asset_id}")
+            state.asset_media_map.pop(asset_id, None)
+            state.asset_thumb_cache.pop(asset_id, None)
+            return _serialize_project_payload(state, project)
+
+    @app.api_route("/api/media-library/{asset_id}/media", methods=["GET", "HEAD"])
+    def api_media_library_stream(asset_id: str, request: Request) -> Response:
+        with state.lock:
+            src_path = state.asset_media_map.get(asset_id)
+            if not src_path and state.project is not None:
+                for asset in state.project.media_library:
+                    if asset.id == asset_id and asset.path:
+                        src_path = asset.path
+                        state.asset_media_map[asset_id] = src_path
+                        break
+        if not src_path or not os.path.isfile(src_path):
+            raise HTTPException(status_code=404, detail=f"Media asset not found: {asset_id}")
+        return _stream_file_response(src_path, request)
+
+    @app.get("/api/media-library/{asset_id}/thumb")
+    def api_media_library_thumb(asset_id: str) -> Response:
+        with state.lock:
+            cached = state.asset_thumb_cache.get(asset_id)
+            if cached is not None:
+                return Response(
+                    content=cached,
+                    media_type="image/png",
+                    headers={"Cache-Control": "private, max-age=3600"},
+                )
+            asset_obj: Optional[MediaAsset] = None
+            src_path = state.asset_media_map.get(asset_id)
+            if state.project is not None:
+                for asset in state.project.media_library:
+                    if asset.id == asset_id:
+                        asset_obj = asset
+                        if not src_path and asset.path:
+                            src_path = asset.path
+                            state.asset_media_map[asset_id] = src_path
+                        break
+        if asset_obj is None or not src_path or not os.path.isfile(src_path):
+            raise HTTPException(status_code=404, detail=f"Media asset not found: {asset_id}")
+        try:
+            png_bytes = _generate_asset_thumbnail_png(asset_obj, src_path)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Failed to generate thumbnail: {exc}") from exc
+        with state.lock:
+            state.asset_thumb_cache[asset_id] = png_bytes
+        return Response(
+            content=png_bytes,
+            media_type="image/png",
+            headers={"Cache-Control": "private, max-age=3600"},
+        )
+
+    # --- Visual Layers & Clips ---
+
+    @app.post("/api/visual-layers")
+    def api_visual_layers_create(body: Optional[VisualLayerCreateRequest] = None) -> dict[str, Any]:
+        with state.lock:
+            project = _require_project(state)
+            layer = editor.add_visual_layer(
+                project,
+                name=body.name if body else None,
+                color=body.color if body else None,
+            )
+            payload = _serialize_project_payload(state, project)
+            payload["created_layer_id"] = layer.id
+            return payload
+
+    @app.post("/api/visual-layers/reorder")
+    def api_visual_layers_reorder(body: VisualLayerReorderRequest) -> dict[str, Any]:
+        with state.lock:
+            project = _require_project(state)
+            editor.reorder_visual_layer(project, body.layer_id, body.direction)
+            return _serialize_project_payload(state, project)
+
+    @app.patch("/api/visual-layers/{layer_id}")
+    def api_visual_layers_update(layer_id: str, body: VisualLayerUpdateRequest) -> dict[str, Any]:
+        patch = body.model_dump(exclude_none=True)
+        with state.lock:
+            project = _require_project(state)
+            if not editor.update_visual_layer(project, layer_id, patch):
+                raise HTTPException(status_code=404, detail=f"Visual layer not found: {layer_id}")
+            return _serialize_project_payload(state, project)
+
+    @app.delete("/api/visual-layers/{layer_id}")
+    def api_visual_layers_delete(layer_id: str) -> dict[str, Any]:
+        with state.lock:
+            project = _require_project(state)
+            removed = editor.delete_visual_layer(project, layer_id)
+            if removed is None:
+                raise HTTPException(status_code=404, detail=f"Visual layer not found: {layer_id}")
+            return _serialize_project_payload(state, project)
+
+    @app.post("/api/visual-layers/{layer_id}/clips")
+    def api_visual_clips_add(layer_id: str, body: VisualClipAddRequest) -> dict[str, Any]:
+        kind = str(body.kind or "image").strip().lower()
+        if kind not in {"image", "video", "sticker", "text"}:
+            raise HTTPException(status_code=400, detail=f"Unsupported visual clip kind: {kind}")
+
+        with state.lock:
+            project = _require_project(state)
+            if editor.find_visual_layer(project, layer_id) is None:
+                raise HTTPException(status_code=404, detail=f"Visual layer not found: {layer_id}")
+            matched_asset: Optional[MediaAsset] = None
+            if body.asset_id:
+                matched_asset = next(
+                    (a for a in project.media_library if a.id == body.asset_id),
+                    None,
+                )
+                if matched_asset is None:
+                    raise HTTPException(status_code=404, detail=f"Media asset not found: {body.asset_id}")
+
+        resolved_path = ""
+        sticker_name = ""
+        clip_name = (body.name or "").strip()
+        probed_asset: Optional[MediaAsset] = None
+        auto_import_asset: Optional[MediaAsset] = None
+
+        if kind == "sticker":
+            if body.sticker_name:
+                st_path = stickers.resolve_sticker_path(body.sticker_name)
+                if st_path is None:
+                    raise HTTPException(status_code=404, detail=f"Sticker not found: {body.sticker_name}")
+                sticker_name = body.sticker_name
+                resolved_path = str(st_path)
+                if not clip_name:
+                    clip_name = Path(sticker_name).stem.replace("-", " ").replace("_", " ").title()
+            elif body.path:
+                p = Path(body.path).expanduser()
+                if not p.is_file():
+                    raise HTTPException(status_code=404, detail=f"Sticker file not found: {body.path}")
+                resolved_path = str(p.resolve())
+                if not clip_name:
+                    clip_name = p.name
+            else:
+                raise HTTPException(status_code=400, detail="sticker_name or path is required for sticker clips.")
+        elif kind == "text":
+            text_val = body.text_content if body.text_content is not None else "Text Overlay"
+            if not clip_name:
+                clip_name = (text_val.strip()[:28] or "Text Overlay")
+        else:
+            if matched_asset is not None:
+                p = Path(matched_asset.path)
+                if not p.is_file():
+                    raise HTTPException(status_code=404, detail=f"Asset file is missing: {matched_asset.path}")
+                resolved_path = str(p.resolve())
+                probed_asset = matched_asset
+                if not clip_name:
+                    clip_name = matched_asset.name or p.name
+            elif body.path:
+                auto_import_asset = _probe_media_asset(body.path)
+                resolved_path = auto_import_asset.path
+                probed_asset = auto_import_asset
+                if not clip_name:
+                    clip_name = auto_import_asset.name
+            else:
+                raise HTTPException(status_code=400, detail=f"path or asset_id is required for {kind} clips.")
+
+        start_sec = max(0.0, float(body.start_sec or 0.0))
+        source_dur = 0.0
+        trim_in = 0.0
+        trim_out = 0.0
+        has_linked_source_audio = False
+
+        if kind in {"sticker", "image"}:
+            dur = float(body.duration_sec) if (body.duration_sec is not None and body.duration_sec > 0) else 4.0
+            default_scale = 0.42
+        elif kind == "text":
+            dur = float(body.duration_sec) if (body.duration_sec is not None and body.duration_sec > 0) else 4.0
+            default_scale = 1.0
+        else:
+            # video
+            if probed_asset is not None and probed_asset.duration_sec > 0.0:
+                source_dur = float(probed_asset.duration_sec)
+                has_linked_source_audio = bool(probed_asset.has_audio)
+            else:
+                try:
+                    info = media.probe_media(resolved_path)
+                    source_dur = float(info.duration or 0.0)
+                    has_linked_source_audio = bool(info.has_audio)
+                except Exception as exc:
+                    raise HTTPException(status_code=400, detail=f"Failed to probe video: {exc}") from exc
+            if body.duration_sec is not None and body.duration_sec > 0:
+                dur = max(0.1, float(body.duration_sec))
+                trim_out = min(source_dur, dur) if source_dur > 0.0 else dur
+            else:
+                dur = max(0.1, source_dur) if source_dur > 0.0 else 4.0
+                trim_out = source_dur
+            default_scale = 1.0
+
+        linked_audio_layer_id: Optional[str] = None
+        linked_audio_clip_id: Optional[str] = None
+        linked_audio_peaks: Optional[list[float]] = None
+        pending_audio_clip: Optional[AudioClip] = None
+
+        if kind == "video" and body.link_audio and has_linked_source_audio and resolved_path:
+            aclip_id = f"clip_{uuid.uuid4().hex[:8]}"
+            wf_entry = _extract_and_cache_clip_audio(
+                state,
+                aclip_id,
+                resolved_path,
+                duration_hint=source_dur or dur,
+                num_bins=600,
+            )
+            linked_audio_peaks = wf_entry.get("peaks") or []
+            pending_audio_clip = AudioClip(
+                id=aclip_id,
+                media_path=resolved_path,
+                name=clip_name or Path(resolved_path).name,
+                start_sec=start_sec,
+                duration_sec=source_dur if source_dur > 0.0 else dur,
+                trim_in_sec=0.0,
+                trim_out_sec=trim_out if trim_out > 0.0 else dur,
+                peak_db=wf_entry.get("peak_db"),
+            )
+
+        vclip = VisualClip(
+            id=f"vclip_{uuid.uuid4().hex[:8]}",
+            kind=kind,
+            name=clip_name,
+            media_path=resolved_path,
+            asset_id=matched_asset.id if matched_asset is not None else "",
+            sticker_name=sticker_name,
+            start_sec=start_sec,
+            duration_sec=dur,
+            source_duration_sec=source_dur,
+            trim_in_sec=trim_in,
+            trim_out_sec=trim_out,
+            x=float(body.x) if body.x is not None else 0.5,
+            y=float(body.y) if body.y is not None else 0.5,
+            scale=float(body.scale) if body.scale is not None else default_scale,
+            rotation=float(body.rotation) if body.rotation is not None else 0.0,
+            opacity=float(body.opacity) if body.opacity is not None else 1.0,
+            text_content=(body.text_content if body.text_content is not None else ("Text Overlay" if kind == "text" else "")),
+            text_style=body.text_style if isinstance(body.text_style, dict) else None,
+            pinned_word_id=body.pinned_word_id,
+        )
+
+        with state.lock:
+            project = _require_project(state)
+            if editor.find_visual_layer(project, layer_id) is None:
+                if pending_audio_clip is not None:
+                    state.clip_media_map.pop(pending_audio_clip.id, None)
+                    state.clip_waveform_cache.pop(pending_audio_clip.id, None)
+                raise HTTPException(status_code=404, detail=f"Visual layer not found: {layer_id}")
+
+            if auto_import_asset is not None:
+                existing = _find_existing_asset_by_path(project, auto_import_asset.path)
+                if existing is not None:
+                    vclip.asset_id = existing.id
+                    state.asset_media_map[existing.id] = existing.path
+                else:
+                    added_asset = editor.add_media_asset(project, auto_import_asset)
+                    vclip.asset_id = added_asset.id
+                    state.asset_media_map[added_asset.id] = added_asset.path
+
+            if pending_audio_clip is not None:
+                extra_layers = [l for l in project.audio_layers if l.id != "main"]
+                target_audio_layer = (
+                    extra_layers[-1]
+                    if extra_layers
+                    else editor.add_audio_layer(project, name="Overlay Audio")
+                )
+                added_aclip = editor.add_audio_clip(project, target_audio_layer.id, pending_audio_clip)
+                if added_aclip is not None:
+                    linked_audio_layer_id = target_audio_layer.id
+                    linked_audio_clip_id = added_aclip.id
+                    vclip.linked_audio_layer_id = linked_audio_layer_id
+                    vclip.linked_audio_clip_id = linked_audio_clip_id
+
+            added = editor.add_visual_clip(project, layer_id, vclip)
+            if added is None:
+                if pending_audio_clip is not None and linked_audio_clip_id is None:
+                    state.clip_media_map.pop(pending_audio_clip.id, None)
+                    state.clip_waveform_cache.pop(pending_audio_clip.id, None)
+                raise HTTPException(status_code=404, detail=f"Visual layer not found: {layer_id}")
+
+            payload = _serialize_project_payload(state, project)
+            payload["added_clip_id"] = added.id
+            if linked_audio_clip_id is not None:
+                payload["added_audio_layer_id"] = linked_audio_layer_id
+                payload["added_audio_clip_id"] = linked_audio_clip_id
+                payload["added_audio_clip_peaks"] = linked_audio_peaks or []
+            return payload
+
+    @app.patch("/api/visual-layers/{layer_id}/clips/{clip_id}")
+    async def api_visual_clips_update(
+        layer_id: str, clip_id: str, request: Request
+    ) -> dict[str, Any]:
+        patch = await request.json()
+        if not isinstance(patch, dict):
+            raise HTTPException(status_code=400, detail="Patch payload must be a JSON object.")
+        with state.lock:
+            project = _require_project(state)
+            updated = editor.update_visual_clip(project, layer_id, clip_id, patch)
+            if updated is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Visual clip not found: {clip_id} on layer {layer_id}",
+                )
+            return _serialize_project_payload(state, project)
+
+    @app.post("/api/visual-layers/{layer_id}/clips/{clip_id}/split")
+    def api_visual_clips_split(
+        layer_id: str, clip_id: str, body: VisualClipSplitRequest
+    ) -> dict[str, Any]:
+        with state.lock:
+            project = _require_project(state)
+            vlayer = editor.find_visual_layer(project, layer_id)
+            if vlayer is None:
+                raise HTTPException(status_code=404, detail=f"Visual layer not found: {layer_id}")
+            orig = next((c for c in vlayer.clips if c.id == clip_id), None)
+            if orig is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Visual clip not found: {clip_id} on layer {layer_id}",
+                )
+            orig_audio_id = orig.linked_audio_clip_id
+            result = editor.split_visual_clip(project, layer_id, clip_id, body.split_time_sec)
+            if result is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Split timestamp must lie inside the clip (at least 0.1s from either edge).",
+                )
+            left, right = result
+            if right.linked_audio_clip_id:
+                src_media = (
+                    state.clip_media_map.get(orig_audio_id) if orig_audio_id else None
+                ) or right.media_path
+                if src_media:
+                    state.clip_media_map[right.linked_audio_clip_id] = src_media
+                if orig_audio_id and orig_audio_id in state.clip_waveform_cache:
+                    state.clip_waveform_cache[right.linked_audio_clip_id] = dict(
+                        state.clip_waveform_cache[orig_audio_id]
+                    )
+            payload = _serialize_project_payload(state, project)
+            payload["left_clip_id"] = left.id
+            payload["right_clip_id"] = right.id
+            if right.linked_audio_clip_id:
+                payload["right_audio_clip_id"] = right.linked_audio_clip_id
+                payload["right_audio_layer_id"] = right.linked_audio_layer_id
+            return payload
+
+    @app.post("/api/visual-layers/{layer_id}/clips/{clip_id}/duplicate")
+    def api_visual_clips_duplicate(layer_id: str, clip_id: str) -> dict[str, Any]:
+        with state.lock:
+            project = _require_project(state)
+            dup = editor.duplicate_visual_clip(project, layer_id, clip_id)
+            if dup is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Visual clip not found: {clip_id} on layer {layer_id}",
+                )
+            payload = _serialize_project_payload(state, project)
+            payload["duplicated_clip_id"] = dup.id
+            return payload
+
+    @app.delete("/api/visual-layers/{layer_id}/clips/{clip_id}")
+    def api_visual_clips_delete(
+        layer_id: str,
+        clip_id: str,
+        include_linked: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        with state.lock:
+            project = _require_project(state)
+            removed = editor.delete_visual_clip(
+                project, layer_id, clip_id, include_linked=include_linked
+            )
+            if removed is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Visual clip not found: {clip_id} on layer {layer_id}",
+                )
+            if include_linked and removed.linked_audio_clip_id:
+                state.clip_media_map.pop(removed.linked_audio_clip_id, None)
+                state.clip_waveform_cache.pop(removed.linked_audio_clip_id, None)
+            return _serialize_project_payload(state, project)
+
+    @app.post("/api/visual/unlink")
+    def api_visual_unlink(body: VisualUnlinkRequest) -> dict[str, Any]:
+        target = str(body.target or "").strip().lower()
+        with state.lock:
+            project = _require_project(state)
+            if target == "main":
+                editor.set_main_video_linked(project, not bool(project.main_video_linked))
+                return _serialize_project_payload(state, project)
+            if target == "clip":
+                if not body.layer_id or not body.clip_id:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="layer_id and clip_id are required when target is 'clip'.",
+                    )
+                vlayer = editor.find_visual_layer(project, body.layer_id)
+                if vlayer is None or not any(c.id == body.clip_id for c in vlayer.clips):
+                    raise HTTPException(
+                        status_code=404,
+                        detail=f"Visual clip not found: {body.clip_id} on layer {body.layer_id}",
+                    )
+                editor.unlink_visual_clip(project, body.layer_id, body.clip_id)
+                return _serialize_project_payload(state, project)
+            raise HTTPException(status_code=400, detail="target must be 'main' or 'clip'.")
 
     # --- Waveform ---
 

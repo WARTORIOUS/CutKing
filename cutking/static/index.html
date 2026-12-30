@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CutKing v2.9 — Calm Offline Video Editing Like Text</title>
+  <title>CutKing v3.0 — Calm Offline Video Editing Like Text</title>
   <link rel="icon" type="image/png" href="/cutking-logo.png">
   <link rel="alternate icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="/styles.css">
@@ -13,9 +13,39 @@
     <!-- ================= TOP BAR (SINGLE CLEAN ROW) ================= -->
     <header class="topbar" role="banner">
       <div class="topbar-left">
-        <div class="brand" title="CutKing v2.9 — 100% offline transcript-based video editor">
+        <div class="brand" title="CutKing v3.0 — 100% offline transcript &amp; visual video editor">
           <img class="brand-icon" src="/cutking-logo.png" alt="CutKing logo">
           <span class="brand-name">CutKing</span>
+        </div>
+        <div class="topbar-divider"></div>
+        <div class="mode-menu-wrap">
+          <button id="btn-mode-view" class="btn btn-sm btn-mode-view" type="button" aria-haspopup="menu" aria-expanded="false" title="Switch editing mode, Sequence Settings, Stickers &amp; GPU acceleration">
+            <span>View</span>
+            <span class="mode-caret" aria-hidden="true">▾</span>
+          </button>
+          <div id="mode-view-menu" class="mode-view-menu" role="menu" hidden>
+            <button id="menu-mode-text" class="mode-menu-item is-active" type="button" role="menuitemradio" aria-checked="true">
+              <span class="mode-check">✓</span>
+              <span>Text Editing</span>
+            </button>
+            <button id="menu-mode-visual" class="mode-menu-item" type="button" role="menuitemradio" aria-checked="false">
+              <span class="mode-check">✓</span>
+              <span>Visual Editing</span>
+            </button>
+            <div class="mode-menu-divider" role="separator"></div>
+            <button id="menu-open-sequence" class="mode-menu-item" type="button" role="menuitem">
+              <span class="mode-check"></span>
+              <span>Sequence Settings…</span>
+            </button>
+            <button id="menu-open-stickers" class="mode-menu-item" type="button" role="menuitem">
+              <span class="mode-check"></span>
+              <span>Stickers…</span>
+            </button>
+            <button id="menu-open-gpu" class="mode-menu-item" type="button" role="menuitem">
+              <span class="mode-check"></span>
+              <span>Hardware Acceleration…</span>
+            </button>
+          </div>
         </div>
         <div class="topbar-divider"></div>
         <button id="btn-open-video" class="btn btn-sm" type="button" title="Open video or audio file">
@@ -57,9 +87,9 @@
           <span class="label-hide-md">Audio Gain</span>
           <span id="gain-active-dot" class="gain-dot" hidden title="Audio Gain active"></span>
         </button>
-        <button id="btn-view-pop" class="btn btn-sm" type="button" title="View: Themes, typography & dyslexia line colouring">
+        <button id="btn-view-pop" class="btn btn-sm" type="button" title="Themes, typography &amp; dyslexia line colouring">
           <span class="btn-swatch-dot" aria-hidden="true"></span>
-          <span class="label-hide-md">View</span>
+          <span class="label-hide-md">Themes</span>
         </button>
         <button id="btn-bees-toggle" class="btn btn-sm btn-icon btn-ghost" type="button" title="Toggle Rainbow Honey Bees mini-game" aria-label="Toggle Rainbow Honey Bees">
           <span class="bee-emoji" aria-hidden="true">🐝</span>
@@ -74,8 +104,8 @@
       </div>
     </header>
 
-    <!-- ================= MAIN WORKSPACE ================= -->
-    <main class="workspace">
+    <!-- ================= MAIN WORKSPACE (TEXT EDITING) ================= -->
+    <main id="text-workspace" class="workspace">
       <!-- LEFT PANE: ZERO-JUMP TRANSCRIPT EDITOR -->
       <section class="pane transcript-pane" aria-label="Transcript Editor">
         <div class="transcript-toolbar">
@@ -137,16 +167,19 @@
         </div>
       </section>
 
+      <div id="splitter-text-cols" class="pane-splitter pane-splitter-v" role="separator" aria-orientation="vertical" title="Drag to resize panels · Double-click to reset"></div>
+
       <!-- RIGHT PANE: LIVE PREVIEW PLAYER + COMPACT CONTROLS (ZERO SCROLLBAR @ 1440×900!) -->
       <aside id="right-pane" class="pane right-pane" aria-label="Preview and Editing Controls">
         <div class="video-card">
-          <div class="video-stage">
+          <div id="video-stage" class="video-stage">
             <video id="preview-video" preload="metadata" playsinline></video>
             <div id="video-placeholder" class="video-placeholder">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
               <span>Live cut-skipping preview appears here</span>
             </div>
           </div>
+          <div id="video-stage-resizer" class="video-stage-resizer" title="Drag down to extend preview video" role="separator" aria-orientation="horizontal"></div>
           <div class="video-meta-bar">
             <span id="active-word-status" class="video-active-word">Ready — open a video to begin</span>
             <div class="video-badges">
@@ -307,6 +340,269 @@
       </aside>
     </main>
 
+    <!-- ================= VISUAL EDITING STUDIO WORKSPACE ================= -->
+    <main id="visual-workspace" class="visual-workspace" hidden aria-label="Visual Editing Studio">
+      <!-- LEFT: Studio Library -->
+      <aside id="vs-library-pane" class="pane vs-library-pane" aria-label="Studio Library">
+        <div class="vs-tabs" role="tablist">
+          <button class="vs-tab is-active" type="button" role="tab" data-vs-tab="media" aria-selected="true">Media</button>
+          <button class="vs-tab" type="button" role="tab" data-vs-tab="stickers" aria-selected="false">Stickers</button>
+          <button class="vs-tab" type="button" role="tab" data-vs-tab="titles" aria-selected="false">Titles</button>
+          <button class="vs-tab" type="button" role="tab" data-vs-tab="captions" aria-selected="false">Captions</button>
+        </div>
+
+        <div class="vs-tab-body" data-vs-panel="media">
+          <div class="vs-panel-actions">
+            <button id="btn-vs-import-media" class="btn btn-sm btn-primary" type="button">+ Import Media</button>
+          </div>
+          <div id="vs-media-grid" class="vs-asset-grid"></div>
+          <p class="vs-panel-hint">Drag any image, video, or audio clip straight onto a timeline lane — or click <strong>+</strong> to insert at the playhead.</p>
+        </div>
+
+        <div class="vs-tab-body" data-vs-panel="stickers" hidden>
+          <div class="vs-panel-actions">
+            <button id="btn-vs-stickers-folder" class="btn btn-xs" type="button">Open Stickers Folder</button>
+            <button id="btn-vs-stickers-refresh" class="btn btn-xs btn-ghost" type="button">Refresh</button>
+          </div>
+          <div id="vs-sticker-grid" class="vs-sticker-grid"></div>
+          <p class="vs-panel-hint">Click a sticker to add it at the playhead, or drag it onto any video layer.</p>
+        </div>
+
+        <div class="vs-tab-body" data-vs-panel="titles" hidden>
+          <div class="vs-title-presets">
+            <button class="vs-title-card" type="button" data-title-preset="lower_third">
+              <span class="vs-title-preview vs-tp-lower">Lower Third</span>
+              <span class="vs-title-desc">Clean speaker bar at bottom left</span>
+            </button>
+            <button class="vs-title-card" type="button" data-title-preset="big_title">
+              <span class="vs-title-preview vs-tp-big">BIG TITLE</span>
+              <span class="vs-title-desc">Bold centred headline card</span>
+            </button>
+            <button class="vs-title-card" type="button" data-title-preset="callout_pill">
+              <span class="vs-title-preview vs-tp-callout">Key Point!</span>
+              <span class="vs-title-desc">High-contrast rounded callout</span>
+            </button>
+            <button class="vs-title-card" type="button" data-title-preset="subtle_tag">
+              <span class="vs-title-preview vs-tp-tag">Chapter 1</span>
+              <span class="vs-title-desc">Minimal corner badge</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="vs-tab-body" data-vs-panel="captions" hidden>
+          <label class="check-row vs-cap-toggle">
+            <input id="chk-vs-cap-enabled" type="checkbox">
+            <span><strong>Burn Kinetic Captions onto Video</strong></span>
+          </label>
+          <p class="vs-panel-hint" style="margin-top:0;">Highlights each spoken word in warm gold inside both the preview monitor and exported video.</p>
+          <div class="vs-form-grid">
+            <div class="slider-row">
+              <div class="slider-head"><label for="sl-vs-cap-size">Font Size</label><span id="val-vs-cap-size" class="slider-val">42 px</span></div>
+              <input id="sl-vs-cap-size" type="range" min="18" max="96" step="2" value="42">
+            </div>
+            <div class="vs-color-row">
+              <label for="inp-vs-cap-color">Text</label>
+              <input id="inp-vs-cap-color" type="color" value="#FFFFFF">
+              <label for="inp-vs-cap-bg">Pill</label>
+              <input id="inp-vs-cap-bg" type="color" value="#111118">
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><label for="sl-vs-cap-bg-op">Pill Opacity</label><span id="val-vs-cap-bg-op" class="slider-val">72%</span></div>
+              <input id="sl-vs-cap-bg-op" type="range" min="0" max="100" step="2" value="72">
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><label for="sl-vs-cap-y">Vertical Pos</label><span id="val-vs-cap-y" class="slider-val">86%</span></div>
+              <input id="sl-vs-cap-y" type="range" min="10" max="95" step="1" value="86">
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><label for="sl-vs-cap-words">Words per Cue</label><span id="val-vs-cap-words" class="slider-val">6</span></div>
+              <input id="sl-vs-cap-words" type="range" min="2" max="14" step="1" value="6">
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <div id="splitter-vs-left" class="pane-splitter pane-splitter-v" role="separator" aria-orientation="vertical" title="Drag to resize library · Double-click to reset"></div>
+
+      <!-- CENTER: WYSIWYG Program Monitor -->
+      <section class="pane vs-monitor-pane" aria-label="Program Monitor">
+        <div class="vs-monitor-bar">
+          <div class="vs-monitor-left">
+            <span id="vs-aspect-badge" class="stat-pill">16:9 Match Source</span>
+            <div class="vs-quick-aspects" role="group" aria-label="Quick aspect ratio presets">
+              <button class="btn btn-xs vs-aspect-btn" type="button" data-aspect="16:9">16:9</button>
+              <button class="btn btn-xs vs-aspect-btn" type="button" data-aspect="9:16">9:16 Shorts</button>
+              <button class="btn btn-xs vs-aspect-btn" type="button" data-aspect="1:1">1:1</button>
+            </div>
+          </div>
+          <div class="vs-monitor-right">
+            <button id="btn-vs-seq-settings" class="btn btn-xs" type="button">Sequence Settings</button>
+            <button id="btn-vs-reset-sel" class="btn btn-xs btn-ghost" type="button">Fit / Reset</button>
+          </div>
+        </div>
+        <div id="visual-stage-wrap" class="visual-stage-wrap">
+          <canvas id="visual-stage-canvas"></canvas>
+        </div>
+        <div class="vs-monitor-foot">
+          <span id="vs-monitor-time" class="vs-mono-readout">0:00.0</span>
+          <span id="vs-monitor-hint">Drag · Resize · Rotate</span>
+          <button id="btn-vs-back-text" class="btn btn-xs btn-ghost" type="button">← Text Mode</button>
+        </div>
+      </section>
+
+      <div id="splitter-vs-right" class="pane-splitter pane-splitter-v" role="separator" aria-orientation="vertical" title="Drag to resize inspector · Double-click to reset"></div>
+
+      <!-- RIGHT: Clip / Main Movie Inspector -->
+      <aside id="visual-inspector" class="pane vs-inspector-pane" aria-label="Visual Inspector">
+        <div class="vs-insp-head">
+          <strong id="vs-insp-title">Select a clip or click the movie</strong>
+          <span id="vs-insp-badge" class="mini-badge">V1</span>
+        </div>
+        <div id="vs-insp-empty" class="vs-insp-empty">
+          <p>Click the <strong>Main Movie (V1)</strong> or any overlay clip on the stage or timeline to adjust position, scale, rotation, colour, transitions, and keyframes.</p>
+          <button id="btn-vs-select-main" class="btn btn-sm btn-primary" type="button">Edit V1 Main Movie</button>
+        </div>
+        <div id="vs-insp-controls" class="vs-insp-controls" hidden>
+          <!-- Transform -->
+          <div class="vs-insp-section">
+            <div class="vs-sec-title">Transform</div>
+            <div class="vs-two-col">
+              <div class="slider-row">
+                <div class="slider-head"><label for="sl-vs-x">X %</label><span id="val-vs-x" class="slider-val">50%</span></div>
+                <input id="sl-vs-x" type="range" min="-50" max="150" step="1" value="50">
+              </div>
+              <div class="slider-row">
+                <div class="slider-head"><label for="sl-vs-y">Y %</label><span id="val-vs-y" class="slider-val">50%</span></div>
+                <input id="sl-vs-y" type="range" min="-50" max="150" step="1" value="50">
+              </div>
+            </div>
+            <div class="vs-two-col">
+              <div class="slider-row">
+                <div class="slider-head"><label for="sl-vs-scale">Scale</label><span id="val-vs-scale" class="slider-val">100%</span></div>
+                <input id="sl-vs-scale" type="range" min="10" max="300" step="1" value="100">
+              </div>
+              <div class="slider-row">
+                <div class="slider-head"><label for="sl-vs-rot">Rotation</label><span id="val-vs-rot" class="slider-val">0°</span></div>
+                <input id="sl-vs-rot" type="range" min="-180" max="180" step="1" value="0">
+              </div>
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><label for="sl-vs-opacity">Opacity</label><span id="val-vs-opacity" class="slider-val">100%</span></div>
+              <input id="sl-vs-opacity" type="range" min="0" max="100" step="1" value="100">
+            </div>
+            <div class="vs-inline-row">
+              <button id="btn-vs-flip-h" class="btn btn-xs" type="button">Flip H</button>
+              <button id="btn-vs-flip-v" class="btn btn-xs" type="button">Flip V</button>
+              <select id="sel-vs-fit" class="select-input select-xs" aria-label="Fit mode">
+                <option value="fit">Scale to Fit</option>
+                <option value="fill">Scale to Fill</option>
+                <option value="stretch">Stretch</option>
+                <option value="blur_fill">Blur Fill (Shorts)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Color (V1 Main Movie only) -->
+          <div id="vs-sec-color" class="vs-insp-section">
+            <div class="vs-sec-head">
+              <span class="vs-sec-title">Colour Grade (V1)</span>
+              <button id="btn-vs-reset-color" class="btn btn-xs btn-ghost" type="button">Reset Color</button>
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><label for="sl-vs-bright">Brightness</label><span id="val-vs-bright" class="slider-val">100%</span></div>
+              <input id="sl-vs-bright" type="range" min="20" max="200" step="1" value="100">
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><label for="sl-vs-contrast">Contrast</label><span id="val-vs-contrast" class="slider-val">100%</span></div>
+              <input id="sl-vs-contrast" type="range" min="20" max="200" step="1" value="100">
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><label for="sl-vs-sat">Saturation</label><span id="val-vs-sat" class="slider-val">100%</span></div>
+              <input id="sl-vs-sat" type="range" min="0" max="250" step="1" value="100">
+            </div>
+          </div>
+
+          <!-- Text Style (text clips only) -->
+          <div id="vs-sec-text" class="vs-insp-section" hidden>
+            <div class="vs-sec-title">Text Style</div>
+            <textarea id="ta-vs-text" class="filler-textarea" rows="2" placeholder="Enter title or callout text…"></textarea>
+            <div class="vs-two-col">
+              <div class="slider-row">
+                <div class="slider-head"><label for="sl-vs-txt-size">Size</label><span id="val-vs-txt-size" class="slider-val">48</span></div>
+                <input id="sl-vs-txt-size" type="range" min="16" max="140" step="2" value="48">
+              </div>
+              <div class="slider-row">
+                <div class="slider-head"><label for="sl-vs-txt-bgop">BG Opacity</label><span id="val-vs-txt-bgop" class="slider-val">72%</span></div>
+                <input id="sl-vs-txt-bgop" type="range" min="0" max="100" step="2" value="72">
+              </div>
+            </div>
+            <div class="vs-color-row">
+              <label for="inp-vs-txt-color">Text</label>
+              <input id="inp-vs-txt-color" type="color" value="#FFFFFF">
+              <label for="inp-vs-txt-bg">BG</label>
+              <input id="inp-vs-txt-bg" type="color" value="#111118">
+              <button id="btn-vs-txt-bold" class="btn btn-xs active" type="button">B</button>
+              <select id="sel-vs-txt-align" class="select-input select-xs" aria-label="Text alignment">
+                <option value="left">Left</option>
+                <option value="center" selected>Centre</option>
+                <option value="right">Right</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Transitions (V2+ clips only) -->
+          <div id="vs-sec-transitions" class="vs-insp-section" hidden>
+            <div class="vs-sec-title">Transitions</div>
+            <div class="vs-tr-row">
+              <label for="sel-vs-tr-in">In</label>
+              <select id="sel-vs-tr-in" class="select-input select-xs"></select>
+              <input id="inp-vs-tr-in-dur" class="vs-num-input" type="number" min="0.1" max="3.0" step="0.1" value="0.5" title="Transition In duration (s)">
+            </div>
+            <div class="vs-tr-row">
+              <label for="sel-vs-tr-out">Out</label>
+              <select id="sel-vs-tr-out" class="select-input select-xs"></select>
+              <input id="inp-vs-tr-out-dur" class="vs-num-input" type="number" min="0.1" max="3.0" step="0.1" value="0.5" title="Transition Out duration (s)">
+            </div>
+          </div>
+
+          <!-- Motion & Keyframes -->
+          <div class="vs-insp-section">
+            <div class="vs-sec-head">
+              <span class="vs-sec-title">Motion &amp; Keyframes</span>
+              <div class="vs-kf-nav">
+                <button id="btn-vs-kf-prev" class="btn btn-xs btn-icon" type="button" title="Previous keyframe">&lt;</button>
+                <button id="btn-vs-kf-add" class="btn btn-xs btn-primary" type="button">◆ Add Keyframe</button>
+                <button id="btn-vs-kf-next" class="btn btn-xs btn-icon" type="button" title="Next keyframe">&gt;</button>
+              </div>
+            </div>
+            <div id="vs-motion-preset-row" class="vs-inline-row" hidden>
+              <label for="sel-vs-motion" class="vs-mini-lbl">Preset</label>
+              <select id="sel-vs-motion" class="select-input select-xs"></select>
+            </div>
+            <div id="vs-kf-list" class="vs-kf-list"></div>
+            <button id="btn-vs-kf-clear" class="btn btn-xs btn-ghost" type="button" hidden>Clear Keyframes</button>
+          </div>
+
+          <!-- Sync to Spoken Word (Signature Feature!) -->
+          <div id="vs-sec-word-sync" class="vs-insp-section" hidden>
+            <div class="vs-sec-title">Sync to Spoken Word</div>
+            <div class="vs-inline-row">
+              <select id="sel-vs-sync-word" class="select-input select-xs" aria-label="Choose spoken word to snap clip start"></select>
+              <button id="btn-vs-sync-word" class="btn btn-xs btn-primary" type="button">Snap</button>
+            </div>
+          </div>
+
+          <!-- Clip Actions -->
+          <div id="vs-sec-actions" class="vs-insp-section vs-actions-grid" hidden>
+            <button id="btn-vs-split" class="btn btn-xs" type="button">Split at Playhead</button>
+            <button id="btn-vs-dup" class="btn btn-xs" type="button">Duplicate</button>
+            <button id="btn-vs-unlink" class="btn btn-xs" type="button" hidden>🔗 Unlink Audio</button>
+            <button id="btn-vs-delete" class="btn btn-xs btn-danger-soft" type="button">Delete</button>
+          </div>
+        </div>
+      </aside>
+    </main>
+
     <!-- ================= BOTTOM PREMIERE-STYLE MULTI-TRACK TIMELINE ================= -->
     <footer class="timeline-dock" aria-label="Multi-Track Waveform Timeline">
       <div id="timeline-resizer" class="timeline-resizer" title="Drag to resize timeline height" role="separator" aria-orientation="horizontal"></div>
@@ -315,12 +611,23 @@
           <div class="time-metric"><span>Orig</span><strong id="metric-orig">0:00.0</strong></div>
           <div class="time-metric"><span>Edit</span><strong id="metric-edited">0:00.0</strong></div>
           <div class="time-metric saved"><span>Saved</span><strong id="metric-saved">0.0s (0%)</strong></div>
-          <div class="cut-legend" aria-label="Cut color legend">
-            <span><i class="cat-dot dot-silence"></i>Silences</span>
-            <span><i class="cat-dot dot-filler"></i>Fillers</span>
-            <span><i class="cat-dot dot-unnecessary"></i>Unnecessary</span>
-            <span><i class="cat-dot dot-profanity"></i>Profanity</span>
-            <span><i class="cat-dot dot-manual"></i>Manual</span>
+          <div class="visual-keys-wrap">
+            <button id="btn-visual-keys" class="btn btn-sm btn-visual-keys" type="button" aria-haspopup="true" aria-expanded="false" title="Colour key for timeline cuts and layers">
+              <span class="vk-dots" aria-hidden="true"><i class="cat-dot dot-silence"></i><i class="cat-dot dot-filler"></i><i class="cat-dot dot-unnecessary"></i></span>
+              <span>Visual Keys</span>
+              <span class="mode-caret" aria-hidden="true">▾</span>
+            </button>
+            <div id="visual-keys-popover" class="visual-keys-popover" role="region" aria-label="Visual Keys colour legend" hidden>
+              <div class="vk-title">Timeline Colour Keys</div>
+              <div class="vk-item"><i class="cat-dot dot-silence"></i><strong>Silences</strong><span>Long pauses</span></div>
+              <div class="vk-item"><i class="cat-dot dot-filler"></i><strong>Fillers</strong><span>Um, uh, erm</span></div>
+              <div class="vk-item"><i class="cat-dot dot-unnecessary"></i><strong>Unnecessary</strong><span>Optional words</span></div>
+              <div class="vk-item"><i class="cat-dot dot-profanity"></i><strong>Profanity</strong><span>Cut or beeped</span></div>
+              <div class="vk-item"><i class="cat-dot dot-manual"></i><strong>Manual</strong><span>Your custom cuts</span></div>
+              <div class="vk-divider"></div>
+              <div class="vk-item"><i class="cat-dot dot-visual-layer"></i><strong>V2+ Layers</strong><span>Stickers, titles &amp; B-roll</span></div>
+              <div class="vk-item"><i class="cat-dot dot-audio-layer"></i><strong>A2+ Layers</strong><span>Independent music &amp; SFX</span></div>
+            </div>
           </div>
         </div>
 
@@ -367,17 +674,19 @@
       </div>
 
       <div class="timeline-tracks-grid">
-        <!-- LEFT TRACK RAIL: Layer Up/Down/+ Controls & Per-Layer Headers -->
-        <div class="track-rail" aria-label="Audio layer controls">
+        <!-- LEFT TRACK RAIL: Unified Layer Controls (V2+ overlays & A2+ audio/music) -->
+        <div class="track-rail" aria-label="Timeline layer controls">
           <div class="track-rail-bar">
-            <button id="btn-layer-up" class="btn-rail" type="button" title="Move selected audio layer up" aria-label="Move layer up" disabled>▲</button>
-            <button id="btn-layer-down" class="btn-rail" type="button" title="Move selected audio layer down" aria-label="Move layer down" disabled>▼</button>
-            <button id="btn-layer-add" class="btn-rail btn-rail-add" type="button" title="Add independent music / sound layer" aria-label="Add audio layer" disabled>+ Layer</button>
+            <button id="btn-layer-up" class="btn-rail" type="button" title="Move selected layer up" aria-label="Move layer up" disabled>▲</button>
+            <button id="btn-layer-down" class="btn-rail" type="button" title="Move selected layer down" aria-label="Move layer down" disabled>▼</button>
+            <button id="btn-vlayer-add" class="btn-rail btn-rail-add" type="button" title="Add video/overlay layer (V2+)" aria-label="Add video layer" disabled>+ Video</button>
+            <button id="btn-layer-add" class="btn-rail btn-rail-add" type="button" title="Add independent music / sound layer (A2+)" aria-label="Add audio layer" disabled>+ Audio</button>
           </div>
           <div class="track-header track-main" data-layer-id="main">
             <div class="track-header-top">
               <span class="track-badge track-badge-main">A1</span>
               <span class="track-name" title="Main video / dialogue track (cuts affect A1 only)">Main</span>
+              <button id="btn-main-v1" class="btn-trk-v1" type="button" title="Edit V1 Main Movie transform, fit &amp; colour">V1</button>
             </div>
             <div class="track-header-actions">
               <button id="btn-main-mute" class="btn-trk" type="button" title="Mute main audio (A1)">M</button>
@@ -389,7 +698,9 @@
           <div id="extra-track-headers" class="extra-track-headers"></div>
         </div>
 
-        <!-- RIGHT TRACK LANES: A1 Dialogue Waveform + Independent Extra Music/SFX Lanes -->
+        <div id="splitter-track-rail" class="pane-splitter pane-splitter-rail" role="separator" aria-orientation="vertical" title="Drag to resize track headers · Double-click to reset"></div>
+
+        <!-- RIGHT TRACK LANES: A1 Dialogue Waveform + Unified Extra Visual & Audio Lanes -->
         <div class="timeline-lanes-col">
           <div class="waveform-wrap">
             <canvas id="waveform-canvas"></canvas>
@@ -403,7 +714,7 @@
               <button id="btn-wave-clear-range" class="btn btn-xs btn-ghost" type="button">Clear</button>
             </div>
           </div>
-          <div id="extra-tracks-lanes" class="extra-tracks-lanes" aria-label="Independent sound layers"></div>
+          <div id="extra-tracks-lanes" class="extra-tracks-lanes" aria-label="Visual overlay and independent audio layers"></div>
         </div>
       </div>
 
@@ -951,11 +1262,109 @@
     </div>
   </div>
 
+  <!-- ================= SEQUENCE SETTINGS MODAL (PREMIERE-STYLE) ================= -->
+  <div id="sequence-modal-backdrop" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="seq-modal-title">
+    <div class="modal" style="max-width: 500px;">
+      <div class="modal-header">
+        <h2 id="seq-modal-title">Sequence Settings</h2>
+        <button id="btn-seq-close" class="btn btn-sm btn-icon btn-ghost" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body vs-seq-body">
+        <div>
+          <span class="field-label">Quick Presets</span>
+          <div class="vs-preset-grid">
+            <button class="btn btn-xs vs-seq-preset" type="button" data-seq-preset="source">Match Source</button>
+            <button class="btn btn-xs vs-seq-preset" type="button" data-seq-preset="1080p">1080p HD (16:9)</button>
+            <button class="btn btn-xs vs-seq-preset" type="button" data-seq-preset="4k">4K UHD (16:9)</button>
+            <button class="btn btn-xs vs-seq-preset" type="button" data-seq-preset="shorts">9:16 Shorts / Reels</button>
+            <button class="btn btn-xs vs-seq-preset" type="button" data-seq-preset="square">1:1 Square</button>
+            <button class="btn btn-xs vs-seq-preset" type="button" data-seq-preset="720p">720p HD (16:9)</button>
+          </div>
+        </div>
+
+        <div class="vs-seq-res-row">
+          <div>
+            <label class="field-label" for="inp-seq-w">Width (0 = source)</label>
+            <input id="inp-seq-w" class="text-input" type="number" min="0" max="3840" step="2" value="0">
+          </div>
+          <span class="vs-seq-x">×</span>
+          <div>
+            <label class="field-label" for="inp-seq-h">Height (0 = source)</label>
+            <input id="inp-seq-h" class="text-input" type="number" min="0" max="3840" step="2" value="0">
+          </div>
+          <span id="seq-aspect-live" class="stat-pill">Match</span>
+        </div>
+
+        <div class="vs-two-col">
+          <div>
+            <label class="field-label" for="sel-seq-fps">Frame Rate</label>
+            <select id="sel-seq-fps" class="select-input">
+              <option value="0">Match Source</option>
+              <option value="24/1">24 fps</option>
+              <option value="25/1">25 fps</option>
+              <option value="30000/1001">29.97 fps</option>
+              <option value="30/1">30 fps</option>
+              <option value="50/1">50 fps</option>
+              <option value="60/1">60 fps</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="sel-seq-fit">Fit Mode</label>
+            <select id="sel-seq-fit" class="select-input">
+              <option value="fit">Scale to Fit</option>
+              <option value="fill">Scale to Fill</option>
+              <option value="stretch">Stretch to Fill</option>
+              <option value="blur_fill">Blurred Pillar Fill</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="vs-inline-row" style="justify-content: space-between;">
+          <label class="vs-color-inline" for="inp-seq-bg">
+            <span class="field-label" style="margin:0;">Background</span>
+            <input id="inp-seq-bg" type="color" value="#000000">
+          </label>
+          <label class="check-row" style="margin:0;">
+            <input id="chk-seq-scale-motion" type="checkbox" checked>
+            <span>Scale motion effects proportionally</span>
+          </label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-seq-cancel" class="btn btn-sm" type="button">Cancel</button>
+        <button id="btn-seq-save" class="btn btn-sm btn-primary" type="button">Apply Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= STICKER PICKER MODAL ================= -->
+  <div id="sticker-modal-backdrop" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="sticker-modal-title">
+    <div class="modal" style="max-width: 560px;">
+      <div class="modal-header">
+        <h2 id="sticker-modal-title">Stickers Library</h2>
+        <button id="btn-sticker-modal-close" class="btn btn-sm btn-icon btn-ghost" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="vs-panel-actions">
+          <button id="btn-modal-stickers-folder" class="btn btn-sm" type="button">Open Stickers Folder</button>
+          <button id="btn-modal-stickers-refresh" class="btn btn-sm btn-ghost" type="button">Refresh</button>
+        </div>
+        <div id="modal-sticker-grid" class="vs-sticker-grid vs-sticker-grid-modal"></div>
+        <p class="vs-panel-hint">Click any sticker to place it on a video layer at the playhead and switch to Visual Editing.</p>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-sticker-modal-ok" class="btn btn-sm btn-primary" type="button">Done</button>
+      </div>
+    </div>
+  </div>
+
   <script src="/themes.js"></script>
   <script src="/bees.js"></script>
   <script src="/mastering.js"></script>
   <script src="/player.js"></script>
   <script src="/waveform.js"></script>
+  <script src="/visual_stage.js"></script>
+  <script src="/visual_timeline.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

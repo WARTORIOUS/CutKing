@@ -5,7 +5,7 @@
   <p><strong>Free, calm, offline video editing — edit talking-head videos simply by editing their transcript.</strong></p>
 
   <p>
-    <a href="https://github.com/WARTORIOUS/CutKing/releases/latest"><strong>⬇ Download CutKing v2.9.0</strong></a> ·
+    <a href="https://github.com/WARTORIOUS/CutKing/releases/latest"><strong>⬇ Download CutKing v3.0.0</strong></a> ·
     <a href="https://www.dwbeck.com/blog/cutking.html">Website Guide</a> ·
     <a href="THIRD_PARTY_NOTICES.md">Third-Party Notices</a> ·
     <a href="https://www.paypal.me/dwbeck">Buy Me a Coffee</a>
@@ -26,9 +26,9 @@ Grab the latest ready-to-use files from **[GitHub Releases](https://github.com/W
 
 | Platform | Recommended File | Portable / Archive |
 | --- | --- | --- |
-| **Windows 10/11 (64-bit)** | `CutKing-Setup-v2.9.0-win64.exe` (installer with Start Menu folder) | `CutKing-v2.9.0-win64-portable.zip` (unzip & run) |
-| **macOS (Apple Silicon)** | `CutKing-v2.9.0-macos-arm64.zip` (contains `CutKing.app`) | Included in the same ZIP |
-| **Linux (64-bit)** | `CutKing-v2.9.0-linux-x64.tar.gz` | `CutKing-v2.9.0-linux-x64.zip` |
+| **Windows 10/11 (64-bit)** | `CutKing-Setup-v3.0.0-win64.exe` (installer with Start Menu folder) | `CutKing-v3.0.0-win64-portable.zip` (unzip & run) |
+| **macOS (Apple Silicon)** | `CutKing-v3.0.0-macos-arm64.zip` (contains `CutKing.app`) | Included in the same ZIP |
+| **Linux (64-bit)** | `CutKing-v3.0.0-linux-x64.tar.gz` | `CutKing-v3.0.0-linux-x64.zip` |
 
 > **First-launch notes (because these free builds are unsigned):**
 > - **Windows:** If Microsoft Defender SmartScreen shows a blue box, click **More info → Run anyway**.
@@ -38,7 +38,22 @@ Grab the latest ready-to-use files from **[GitHub Releases](https://github.com/W
 
 ---
 
-## What's New in v2.9.0
+## What's New in v3.0.0 — Visual Editing Studio
+
+CutKing now gives you **two calm ways to edit inside one free offline app**: start in **Text Editing** to trim pauses and filler words like editing a document, then switch to **Visual Editing** (top-left **`View ▾`** menu) to finish your video with stickers, titles, overlays, music, and Shorts framing — zero subscriptions required.
+
+<p align="center">
+  <img src="docs/images/cutking-visual-studio.png" alt="CutKing v3.0.0 Visual Editing Studio with stickers library, live monitor, Inspector, and unified timeline" width="880">
+</p>
+
+- **Finish your video visually** — Drop images, B-roll videos, title cards, and **12 built-in transparent stickers** (arrows, badges, highlights, speech bubble, crown, checkmark, and more) onto your timeline. Click straight on the preview to **drag, resize, and rotate**.
+- **One unified timeline in both views** — See your main dialogue (`A1`), video overlays (`V2+`), and background music/sound tracks (`A2+`) together whether you are editing text or visuals — reclaiming screen space and keeping everything within easy reach.
+- **Smooth motion & 14 transitions** — Pick Fade, Dip to Black/White, Slide, Zoom, Spin, Wipe, or Blur Dissolve right inside the clean Visual Inspector, add motion presets (*Ken Burns*, *Bounce In*, *Gentle Float*, *Pulse*), or keyframe position, scale, rotation, and opacity.
+- **Instant YouTube, Shorts & Square formatting** — Switch between **16:9**, **9:16 Shorts** (with automatic **Blur Fill**), and **1:1 Square**, adjust brightness/contrast/saturation on your main video, and **burn in word-highlighted captions** straight onto the exported video.
+- **Snap visuals to any spoken word** — Pick a word from your transcript and snap a sticker, callout, or title to the exact moment you say it.
+- **Built for comfort and control** — **Resize every single panel** by dragging the dividers (double-click to reset), **rename any layer** to anything you like (click **`✎`** or double-click the name), tuck the colour legend neatly into **`Visual Keys ▾`**, and enjoy clutter-free clips that drag and resize smoothly even on long 20-minute+ videos.
+
+## Earlier Highlights (v2.9.0)
 
 - **Independent multi-track sound layers** — Click **`+ Layer`** on the left rail to add as many background music or sound-effect tracks (`A2`, `A3`, `A4`…) as you need. Reorder layers with **`▲` / `▼`**, drag clips horizontally to place them anywhere on the timeline, trim their edges, and **keep cutting dialogue on `A1` without ever cutting or interrupting your music tracks**.
 - **Per-layer Audio Gain** — Every track (`A1`, `A2`, `A3`…) has its own **Mute (`M`)**, **Solo (`S`)**, and Premiere-style **Gain** modal (*Set/Adjust Gain*, *Normalise Max Peak*, *Normalise All Peaks*, and *YouTube −14 LUFS*).

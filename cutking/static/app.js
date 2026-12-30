@@ -65,6 +65,9 @@
 
     // Multi-track independent audio layers
     selectedLayerId: null, // id of selected extra audio layer for Up/Down reorder
+    selectedExtraTrack: null, // { kind: "visual" | "audio", id: string }
+    isDraggingAudioClip: false,
+    pendingMultiTrackRender: false,
     clipPeaksCache: new Map(), // clipId -> float[]
     clipPeaksLoading: new Set(),
     gainTargetLayerId: "main", // "main" | layer.id
@@ -90,13 +93,25 @@
     popoverAnchorEl: null,
     popoverTarget: null,
     toastTimer: null,
-    lineColorTimer: null
+    lineColorTimer: null,
+
+    // CutKing v3.0 Visual Editing Studio state
+    uiMode: "text", // "text" | "visual"
+    visualSelected: null, // null | { type: "main" } | { type: "clip", layerId, clipId } | { type: "layer", layerId }
+    selectedVisualLayerId: null,
+    stickers: [],
+    stickersLoaded: false,
+    stickersUserDir: "",
+    visualStageHeightPx: null
   };
 
   let player = null;
   let waveform = null;
   let bees = null;
   let masteringModal = null;
+  let visualStage = null;
+  let visualTimeline = null;
+  let transitionPopover = null;
 
   // ---------------- Helpers ----------------
   function fmtTime(sec) {
@@ -680,6 +695,7 @@
     renderTranscript();
     renderProfiles();
     syncOnboardingGuides();
+    syncVisualStudioProject(project);
   }
 
   async function loadWaveform(projectId) {
@@ -2212,15 +2228,17 @@
     closeAudioGainModal();
   }
 
-  // ---------------- Multi-Track Independent Audio Layers UI ----------------
+  // ---------------- Multi-Track Unified Extra Layers UI ----------------
   function syncTimelineHeight() {
     const root = document.documentElement;
     if (state.userTimelineHeight !== null) {
       root.style.setProperty("--timeline-height", state.userTimelineHeight + "px");
       return;
     }
-    const extraCount = (state.project && state.project.audio_layers) ? state.project.audio_layers.length : 0;
-    const h = extraCount === 0 ? 214 : Math.min(324, 214 + Math.min(extraCount, 2) * 53);
+    const vCount = (state.project && Array.isArray(state.project.visual_layers)) ? state.project.visual_layers.length : 0;
+    const aCount = (state.project && Array.isArray(state.project.audio_layers)) ? state.project.audio_layers.length : 0;
+    const totalExtra = vCount + aCount;
+    const h = totalExtra === 0 ? 214 : Math.min(370, 206 + Math.min(totalExtra, 3) * 46);
     root.style.setProperty("--timeline-height", h + "px");
   }
 
@@ -2242,7 +2260,10 @@
     if (!state.project) return;
     try {
       const res = await api("/api/audio-layers", { method: "POST", body: {} });
-      if (res.created_layer_id) state.selectedLayerId = res.created_layer_id;
+      if (res.created_layer_id) {
+        state.selectedLayerId = res.created_layer_id;
+        state.selectedExtraTrack = { kind: "audio", id: res.created_layer_id };
+      }
       applyProject(res, { skipSettingsUI: true });
       showToast("Added independent audio layer");
     } catch (err) {
@@ -2251,11 +2272,41 @@
   }
 
   async function reorderSelectedLayer(direction) {
-    if (!state.project || !state.selectedLayerId) return;
+    if (!state.project) return;
+    const sel = state.selectedExtraTrack;
+    if (sel && sel.kind === "visual" && sel.id) {
+      try {
+        // visual_layers[0] is V2 (bottom), last is top overlay — invert direction for visual up/down
+        const apiDir = direction === "up" ? "down" : "up";
+        const proj = await api("/api/visual-layers/reorder", {
+          method: "POST",
+          body: { layer_id: sel.id, direction: apiDir }
+        });
+        applyProject(proj, { skipSettingsUI: true });
+      } catch (err) {
+        showToast(err.message, true);
+      }
+      return;
+    }
+    const targetAudioId = (sel && sel.kind === "audio" && sel.id) ? sel.id : state.selectedLayerId;
+    if (!targetAudioId) return;
     try {
       const proj = await api("/api/audio-layers/reorder", {
         method: "POST",
-        body: { layer_id: state.selectedLayerId, direction }
+        body: { layer_id: targetAudioId, direction }
+      });
+      applyProject(proj, { skipSettingsUI: true });
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function patchAudioLayer(layerId, patch) {
+    if (!state.project || !patch) return;
+    try {
+      const proj = await api("/api/audio-layers/" + encodeURIComponent(layerId), {
+        method: "PATCH",
+        body: patch
       });
       applyProject(proj, { skipSettingsUI: true });
     } catch (err) {
@@ -2264,16 +2315,40 @@
   }
 
   async function toggleLayerFlag(layerId, field, nextVal) {
-    if (!state.project) return;
-    try {
-      const proj = await api("/api/audio-layers/" + encodeURIComponent(layerId), {
-        method: "PATCH",
-        body: { [field]: Boolean(nextVal) }
-      });
-      applyProject(proj, { skipSettingsUI: true });
-    } catch (err) {
-      showToast(err.message, true);
-    }
+    await patchAudioLayer(layerId, { [field]: Boolean(nextVal) });
+  }
+
+  function startInlineRename(nameEl, currentName, onCommit) {
+    if (!nameEl || !nameEl.parentNode) return;
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "track-name-input";
+    input.value = currentName || "";
+    input.maxLength = 48;
+    let finished = false;
+    const finish = commit => {
+      if (finished) return;
+      finished = true;
+      const next = input.value.trim();
+      if (commit && next && next !== currentName) {
+        onCommit(next);
+      } else if (input.parentNode) {
+        input.parentNode.replaceChild(nameEl, input);
+      }
+    };
+    input.addEventListener("keydown", kev => {
+      if (kev.key === "Enter") {
+        kev.preventDefault();
+        finish(true);
+      } else if (kev.key === "Escape") {
+        kev.preventDefault();
+        finish(false);
+      }
+    });
+    input.addEventListener("blur", () => finish(true));
+    nameEl.parentNode.replaceChild(input, nameEl);
+    input.focus();
+    input.select();
   }
 
   async function deleteAudioLayerById(layerId) {
@@ -2282,6 +2357,9 @@
       const proj = await api("/api/audio-layers/" + encodeURIComponent(layerId), { method: "DELETE" });
       if (state.selectedLayerId === layerId) {
         state.selectedLayerId = (proj.audio_layers && proj.audio_layers[0]) ? proj.audio_layers[0].id : null;
+      }
+      if (state.selectedExtraTrack && state.selectedExtraTrack.kind === "audio" && state.selectedExtraTrack.id === layerId) {
+        state.selectedExtraTrack = null;
       }
       applyProject(proj, { skipSettingsUI: true });
       showToast("Removed audio layer");
@@ -2396,9 +2474,71 @@
       ph.style.display = visible ? "block" : "none";
       ph.style.left = pct.toFixed(3) + "%";
     });
+    syncVisualPlayhead(state.playheadTime);
+  }
+
+  function syncUnifiedRailButtons() {
+    const p = state.project;
+    const hasProj = Boolean(p);
+    const vLayers = (p && Array.isArray(p.visual_layers)) ? p.visual_layers : [];
+    const aLayers = (p && Array.isArray(p.audio_layers)) ? p.audio_layers : [];
+
+    if ($("btn-vlayer-add")) $("btn-vlayer-add").disabled = !hasProj;
+    if ($("btn-layer-add")) $("btn-layer-add").disabled = !hasProj;
+
+    if (state.selectedLayerId && !aLayers.some(l => l.id === state.selectedLayerId)) {
+      state.selectedLayerId = aLayers.length ? aLayers[0].id : null;
+    } else if (!state.selectedLayerId && aLayers.length) {
+      state.selectedLayerId = aLayers[0].id;
+    }
+    if (state.selectedVisualLayerId && !vLayers.some(l => l.id === state.selectedVisualLayerId)) {
+      state.selectedVisualLayerId = vLayers.length ? vLayers[vLayers.length - 1].id : null;
+    } else if (!state.selectedVisualLayerId && vLayers.length) {
+      state.selectedVisualLayerId = vLayers[vLayers.length - 1].id;
+    }
+
+    let sel = state.selectedExtraTrack;
+    if (sel) {
+      const alive = sel.kind === "visual"
+        ? vLayers.some(l => l.id === sel.id)
+        : aLayers.some(l => l.id === sel.id);
+      if (!alive) sel = null;
+    }
+    if (!sel) {
+      if (state.selectedVisualLayerId) sel = { kind: "visual", id: state.selectedVisualLayerId };
+      else if (state.selectedLayerId) sel = { kind: "audio", id: state.selectedLayerId };
+    }
+    state.selectedExtraTrack = sel;
+
+    let canUp = false;
+    let canDown = false;
+    if (hasProj && sel) {
+      if (sel.kind === "visual") {
+        const idx = vLayers.findIndex(l => l.id === sel.id);
+        canUp = idx >= 0 && idx < vLayers.length - 1;
+        canDown = idx > 0;
+      } else {
+        const idx = aLayers.findIndex(l => l.id === sel.id);
+        canUp = idx > 0;
+        canDown = idx >= 0 && idx < aLayers.length - 1;
+      }
+    }
+    if ($("btn-layer-up")) $("btn-layer-up").disabled = !canUp;
+    if ($("btn-layer-down")) $("btn-layer-down").disabled = !canDown;
+
+    const mainV1Btn = $("btn-main-v1");
+    if (mainV1Btn) {
+      mainV1Btn.classList.toggle("is-active", Boolean(state.visualSelected && state.visualSelected.type === "main"));
+      mainV1Btn.disabled = !hasProj;
+    }
   }
 
   function renderMultiTrackUI() {
+    if ((visualTimeline && visualTimeline.isDragging()) || state.isDraggingAudioClip) {
+      state.pendingMultiTrackRender = true;
+      return;
+    }
+    state.pendingMultiTrackRender = false;
     const p = state.project;
     const layers = (p && Array.isArray(p.audio_layers)) ? p.audio_layers : [];
 
@@ -2412,16 +2552,7 @@
     if (mainG) mainG.classList.toggle("is-active", Boolean(p && p.settings && p.settings.audio_norm_mode && p.settings.audio_norm_mode !== "off"));
     if (mainFX) mainFX.classList.toggle("is-active", Boolean(p && p.main_mastering && p.main_mastering.enabled));
 
-    // Up/Down buttons
-    if (state.selectedLayerId && !layers.some(l => l.id === state.selectedLayerId)) {
-      state.selectedLayerId = layers.length ? layers[0].id : null;
-    } else if (!state.selectedLayerId && layers.length) {
-      state.selectedLayerId = layers[0].id;
-    }
-    const selIdx = layers.findIndex(l => l.id === state.selectedLayerId);
-    if ($("btn-layer-up")) $("btn-layer-up").disabled = selIdx <= 0;
-    if ($("btn-layer-down")) $("btn-layer-down").disabled = selIdx < 0 || selIdx >= layers.length - 1;
-
+    syncUnifiedRailButtons();
     syncTimelineHeight();
 
     const headersEl = $("extra-track-headers");
@@ -2432,10 +2563,22 @@
     lanesEl.innerHTML = "";
 
     const viewStart = waveform ? waveform.viewStart : 0;
-    const viewSpan = waveform ? Math.max(0.01, waveform.viewEnd - waveform.viewStart) : 10;
+    const viewEnd = waveform ? waveform.viewEnd : 10;
+    const viewSpan = Math.max(0.01, viewEnd - viewStart);
 
+    // 1. Render visual overlay layers (V_n ... V2) FIRST in the unified area (both modes!)
+    if (visualTimeline) {
+      visualTimeline.render(p, viewStart, viewEnd, state.visualSelected, { append: true, includeMainRow: false });
+      visualTimeline.updatePlayhead(getEditedPlayheadTime(), viewStart, viewEnd);
+    }
+
+    // 2. Append independent audio/music layers (A2, A3, ...) directly below in the SAME unified area
     layers.forEach((layer, idx) => {
-      const isSel = layer.id === state.selectedLayerId;
+      const isSel = Boolean(
+        state.selectedExtraTrack &&
+        state.selectedExtraTrack.kind === "audio" &&
+        state.selectedExtraTrack.id === layer.id
+      );
       const trackLabel = "A" + (idx + 2);
       const gainActive = layer.audio_norm_mode && layer.audio_norm_mode !== "off";
       const fxActive = Boolean(layer.mastering && layer.mastering.enabled);
@@ -2445,8 +2588,9 @@
       hdr.className = "track-header track-extra" + (isSel ? " is-selected" : "");
       hdr.dataset.layerId = layer.id;
       hdr.addEventListener("click", evt => {
-        if (evt.target.closest("button")) return;
+        if (evt.target.closest("button") || evt.target.tagName === "INPUT") return;
         state.selectedLayerId = layer.id;
+        state.selectedExtraTrack = { kind: "audio", id: layer.id };
         renderMultiTrackUI();
       });
 
@@ -2459,17 +2603,24 @@
       const name = document.createElement("span");
       name.className = "track-name";
       name.textContent = layer.name;
-      name.title = layer.name + " (double-click to rename)";
-      name.addEventListener("dblclick", async () => {
-        const next = window.prompt("Rename audio layer:", layer.name);
-        if (next && next.trim()) {
-          await toggleLayerFlag(layer.id, "name", next.trim());
-        }
-      });
+      name.title = layer.name + " (double-click or click ✎ to rename)";
+      const triggerRename = evt => {
+        if (evt) evt.stopPropagation();
+        startInlineRename(name, layer.name, nextName => {
+          patchAudioLayer(layer.id, { name: nextName });
+        });
+      };
+      name.addEventListener("dblclick", triggerRename);
+      const renameBtn = document.createElement("button");
+      renameBtn.className = "btn-trk-rename";
+      renameBtn.type = "button";
+      renameBtn.textContent = "✎";
+      renameBtn.title = "Rename " + trackLabel + " layer";
+      renameBtn.addEventListener("click", triggerRename);
       const addBtn = document.createElement("button");
       addBtn.className = "btn-trk-add-audio";
       addBtn.type = "button";
-      addBtn.textContent = "+ Audio";
+      addBtn.textContent = "+";
       addBtn.title = "Add music or sound file to " + trackLabel;
       addBtn.addEventListener("click", () => pickAndAddAudioClip(layer.id));
       const delBtn = document.createElement("button");
@@ -2478,7 +2629,7 @@
       delBtn.textContent = "✕";
       delBtn.title = "Remove layer " + trackLabel;
       delBtn.addEventListener("click", () => deleteAudioLayerById(layer.id));
-      topRow.append(badge, name, addBtn, delBtn);
+      topRow.append(badge, name, renameBtn, addBtn, delBtn);
 
       const actRow = document.createElement("div");
       actRow.className = "track-header-actions";
@@ -2582,33 +2733,40 @@
           blk.addEventListener("pointerdown", evt => {
             if (evt.button !== 0 || evt.target.classList.contains("audio-clip-del")) return;
             evt.stopPropagation();
+            evt.preventDefault();
             state.selectedLayerId = layer.id;
+            state.selectedExtraTrack = { kind: "audio", id: layer.id };
             const mode = evt.target.classList.contains("clip-trim-left")
               ? "trim-left"
               : (evt.target.classList.contains("clip-trim-right") ? "trim-right" : "move");
             const laneRect = lane.getBoundingClientRect();
+            const laneW = laneRect && laneRect.width >= 20 ? laneRect.width : (lanesEl.getBoundingClientRect().width || 0);
+            if (laneW < 20) return;
             const startX = evt.clientX;
             const origStart = start;
             const origIn = trimIn;
             const origOut = trimOut;
+            const maxSafe = Math.max(viewEnd, Number(p && p.edited_duration || 0) + 120, origStart + 120);
             let curStart = origStart;
             let curIn = origIn;
             let curOut = origOut;
+            state.isDraggingAudioClip = true;
             blk.classList.add("is-dragging");
-            blk.setPointerCapture(evt.pointerId);
+            try { blk.setPointerCapture(evt.pointerId); } catch (_) {}
 
             const onMove = me => {
               const dx = me.clientX - startX;
-              const dt = (dx / Math.max(1, laneRect.width)) * viewSpan;
+              const dt = (dx / laneW) * viewSpan;
+              if (!Number.isFinite(dt)) return;
               if (mode === "move") {
-                curStart = Math.max(0, origStart + dt);
+                curStart = Math.min(maxSafe, Math.max(0, origStart + dt));
                 if (isSnapEnabled()) curStart = snapTimeIfEnabled(curStart);
                 blk.style.left = (((curStart - viewStart) / viewSpan) * 100).toFixed(3) + "%";
                 txt.textContent = clip.name + " · " + curStart.toFixed(1) + "s";
               } else if (mode === "trim-left") {
                 const delta = Math.max(-origIn, Math.min(origOut - origIn - 0.1, dt));
                 curIn = origIn + delta;
-                curStart = Math.max(0, origStart + delta);
+                curStart = Math.min(maxSafe, Math.max(0, origStart + delta));
                 const newDur = Math.max(0.1, origOut - curIn);
                 blk.style.left = (((curStart - viewStart) / viewSpan) * 100).toFixed(3) + "%";
                 blk.style.width = Math.max(0.8, (newDur / viewSpan) * 100).toFixed(3) + "%";
@@ -2619,6 +2777,7 @@
               }
             };
             const onUp = async ue => {
+              state.isDraggingAudioClip = false;
               blk.classList.remove("is-dragging");
               blk.removeEventListener("pointermove", onMove);
               blk.removeEventListener("pointerup", onUp);
@@ -2646,6 +2805,8 @@
                   showToast(err.message, true);
                   renderMultiTrackUI();
                 }
+              } else if (state.pendingMultiTrackRender) {
+                renderMultiTrackUI();
               }
             };
             blk.addEventListener("pointermove", onMove);
@@ -3297,6 +3458,20 @@
   function closeTopPopovers() {
     $("whisper-popover").hidden = true;
     $("view-popover").hidden = true;
+    const vkPop = $("visual-keys-popover");
+    const vkBtn = $("btn-visual-keys");
+    if (vkPop) vkPop.hidden = true;
+    if (vkBtn) {
+      vkBtn.classList.remove("is-open");
+      vkBtn.setAttribute("aria-expanded", "false");
+    }
+    const modeMenu = $("mode-view-menu");
+    const modeBtn = $("btn-mode-view");
+    if (modeMenu) modeMenu.hidden = true;
+    if (modeBtn) {
+      modeBtn.classList.remove("is-open");
+      modeBtn.setAttribute("aria-expanded", "false");
+    }
   }
 
   function cancelSmoothScroll() {
@@ -3489,6 +3664,7 @@
     $("playhead-clock").textContent = formatClockDisplay(t);
     waveform.setCurrentTime(t);
     updateExtraLanesPlayhead();
+    syncVisualPlayhead(t);
     updateSelectionButtons();
 
     const active = findActiveWord(t);
@@ -3891,10 +4067,35 @@
     $("btn-mark-in").addEventListener("click", handleMarkIn);
     $("btn-mark-out").addEventListener("click", handleMarkOut);
 
-    // Multi-track rail & main A1 header controls
+    // Visual Keys ▾ compact legend dropdown
+    const vkBtn = $("btn-visual-keys");
+    const vkPop = $("visual-keys-popover");
+    if (vkBtn && vkPop) {
+      vkBtn.addEventListener("click", evt => {
+        evt.stopPropagation();
+        const willOpen = vkPop.hidden;
+        closeTopPopovers();
+        vkPop.hidden = !willOpen;
+        vkBtn.classList.toggle("is-open", willOpen);
+        vkBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+      });
+    }
+
+    // Multi-track unified rail & main A1/V1 header controls
     if ($("btn-layer-add")) $("btn-layer-add").addEventListener("click", addNewAudioLayer);
     if ($("btn-layer-up")) $("btn-layer-up").addEventListener("click", () => reorderSelectedLayer("up"));
     if ($("btn-layer-down")) $("btn-layer-down").addEventListener("click", () => reorderSelectedLayer("down"));
+    if ($("btn-main-v1")) $("btn-main-v1").addEventListener("click", () => {
+      if (!state.project) return;
+      state.visualSelected = { type: "main" };
+      if (state.uiMode !== "visual") {
+        setUiMode("visual");
+      } else {
+        if (visualStage) visualStage.setSelected(state.visualSelected);
+        renderVisualInspector();
+        syncUnifiedRailButtons();
+      }
+    });
     if ($("btn-main-mute")) $("btn-main-mute").addEventListener("click", () => toggleLayerFlag("main", "muted", !(state.project && state.project.main_audio_muted)));
     if ($("btn-main-solo")) $("btn-main-solo").addEventListener("click", () => toggleLayerFlag("main", "solo", !(state.project && state.project.main_audio_solo)));
     if ($("btn-main-gain")) $("btn-main-gain").addEventListener("click", () => openAudioGainModal("main"));
@@ -3945,6 +4146,12 @@
         resizer.addEventListener("pointermove", onMove);
         resizer.addEventListener("pointerup", onUp);
         resizer.addEventListener("pointercancel", onUp);
+      });
+      resizer.addEventListener("dblclick", () => {
+        state.userTimelineHeight = null;
+        syncTimelineHeight();
+        if (waveform) waveform.resize();
+        drawExtraTrackWaveforms();
       });
     }
     $("btn-snap-frames").addEventListener("click", () => {
@@ -4091,6 +4298,15 @@
       if (!$("view-popover").hidden && !$("view-popover").contains(evt.target) && !$("btn-view-pop").contains(evt.target)) {
         $("view-popover").hidden = true;
       }
+      const vkPop = $("visual-keys-popover");
+      const vkBtn = $("btn-visual-keys");
+      if (vkPop && !vkPop.hidden && !vkPop.contains(evt.target) && (!vkBtn || !vkBtn.contains(evt.target))) {
+        vkPop.hidden = true;
+        if (vkBtn) {
+          vkBtn.classList.remove("is-open");
+          vkBtn.setAttribute("aria-expanded", "false");
+        }
+      }
     });
 
     // Reposition popover calmly on scroll without touching scrollTop
@@ -4222,6 +4438,1572 @@
     setTimeout(() => {
       splash.hidden = true;
     }, 390);
+  }
+
+  // =====================================================================
+  // CutKing v3.0 — Visual Editing Studio, View ▾ Mode Menu & Modals
+  // =====================================================================
+  const TITLE_PRESETS = {
+    lower_third: {
+      name: "Lower Third",
+      text_content: "Speaker Name — Role",
+      x: 0.28,
+      y: 0.80,
+      scale: 1.0,
+      text_style: { font_size: 32, color: "#FFFFFF", bg_color: "#5E3A99", bg_opacity: 0.88, bold: true, align: "left", border_radius: 10 }
+    },
+    big_title: {
+      name: "Big Title",
+      text_content: "BIG TITLE",
+      x: 0.5,
+      y: 0.34,
+      scale: 1.0,
+      text_style: { font_size: 68, color: "#FFFFFF", bg_color: "#111118", bg_opacity: 0.72, bold: true, align: "center", border_radius: 16 }
+    },
+    callout_pill: {
+      name: "Callout Pill",
+      text_content: "Key Point!",
+      x: 0.5,
+      y: 0.20,
+      scale: 1.0,
+      text_style: { font_size: 38, color: "#FFFFFF", bg_color: "#DB2777", bg_opacity: 0.92, bold: true, align: "center", border_radius: 28 }
+    },
+    subtle_tag: {
+      name: "Subtle Tag",
+      text_content: "Chapter 1",
+      x: 0.16,
+      y: 0.13,
+      scale: 1.0,
+      text_style: { font_size: 26, color: "#FFFFFF", bg_color: "#111118", bg_opacity: 0.68, bold: true, align: "center", border_radius: 8 }
+    }
+  };
+
+  function getEditedPlayheadTime() {
+    if (player && typeof player.sourceToEditedTime === "function") {
+      const et = player.sourceToEditedTime(state.playheadTime);
+      if (Number.isFinite(et)) return Math.max(0, et);
+    }
+    return Math.max(0, Number(state.playheadTime) || 0);
+  }
+
+  function retimedWordsForStage(project) {
+    if (!project || !Array.isArray(project.words) || !project.words.length) return [];
+    const kept = [];
+    for (let i = 0; i < project.words.length; i += 1) {
+      const w = project.words[i];
+      if (!w || w.cut) continue;
+      const es = player && typeof player.sourceToEditedTime === "function" ? player.sourceToEditedTime(Number(w.start) || 0) : Number(w.start) || 0;
+      const ee = player && typeof player.sourceToEditedTime === "function" ? player.sourceToEditedTime(Number(w.end) || 0) : Number(w.end) || 0;
+      kept.push({
+        id: w.id,
+        text: w.text,
+        start: Math.max(0, es),
+        end: Math.max(es + 0.02, ee),
+        orig_start: Number(w.start) || 0
+      });
+    }
+    return kept;
+  }
+
+  function findVisualLayer(layerId) {
+    const layers = (state.project && state.project.visual_layers) || [];
+    for (let i = 0; i < layers.length; i += 1) {
+      if (layers[i].id === layerId) return layers[i];
+    }
+    return null;
+  }
+
+  function findVisualClip(layerId, clipId) {
+    const layer = findVisualLayer(layerId);
+    if (!layer || !Array.isArray(layer.clips)) return null;
+    for (let i = 0; i < layer.clips.length; i += 1) {
+      if (layer.clips[i].id === clipId) return { layer, clip: layer.clips[i] };
+    }
+    return null;
+  }
+
+  function computeAspectLabel(w, h) {
+    const iw = Math.round(Number(w) || 0);
+    const ih = Math.round(Number(h) || 0);
+    if (iw <= 0 || ih <= 0) return "Match Source";
+    const ratio = iw / ih;
+    if (Math.abs(ratio - 16 / 9) < 0.04) return "16:9";
+    if (Math.abs(ratio - 9 / 16) < 0.04) return "9:16";
+    if (Math.abs(ratio - 1.0) < 0.04) return "1:1";
+    if (Math.abs(ratio - 4 / 3) < 0.04) return "4:3";
+    if (Math.abs(ratio - 4 / 5) < 0.04) return "4:5";
+    return iw + ":" + ih;
+  }
+
+  function syncAspectBadges() {
+    const p = state.project;
+    const seq = (p && p.sequence) || {};
+    const media = (p && p.media) || {};
+    const w = Number(seq.width) > 0 ? Number(seq.width) : Number(media.width) || 0;
+    const h = Number(seq.height) > 0 ? Number(seq.height) : Number(media.height) || 0;
+    const lbl = computeAspectLabel(w, h);
+    const badge = $("vs-aspect-badge");
+    if (badge) {
+      badge.textContent = w > 0 && h > 0 ? lbl + " · " + w + "×" + h : "Match Source";
+    }
+    document.querySelectorAll(".vs-aspect-btn").forEach(btn => {
+      btn.classList.toggle("is-active", btn.dataset.aspect === lbl);
+    });
+  }
+
+  function toggleModeMenu(forceOpen) {
+    const menu = $("mode-view-menu");
+    const btn = $("btn-mode-view");
+    if (!menu || !btn) return;
+    const willOpen = forceOpen !== undefined ? Boolean(forceOpen) : menu.hidden;
+    closeTopPopovers();
+    menu.hidden = !willOpen;
+    btn.classList.toggle("is-open", willOpen);
+    btn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+  }
+
+  function setUiMode(mode) {
+    const next = mode === "visual" ? "visual" : "text";
+    state.uiMode = next;
+    document.body.classList.toggle("mode-visual", next === "visual");
+
+    const vsWork = $("visual-workspace");
+    if (vsWork) vsWork.hidden = next !== "visual";
+
+    const mText = $("menu-mode-text");
+    const mVis = $("menu-mode-visual");
+    if (mText) {
+      mText.classList.toggle("is-active", next === "text");
+      mText.setAttribute("aria-checked", next === "text" ? "true" : "false");
+    }
+    if (mVis) {
+      mVis.classList.toggle("is-active", next === "visual");
+      mVis.setAttribute("aria-checked", next === "visual" ? "true" : "false");
+    }
+
+    syncTimelineHeight();
+    renderMultiTrackUI();
+    if (next === "visual") {
+      if (!state.stickersLoaded) loadStickers(false);
+      syncVisualStudioProject(state.project);
+      if (visualStage) {
+        setTimeout(() => {
+          visualStage.setEditedTime(getEditedPlayheadTime());
+          visualStage.render();
+        }, 40);
+      }
+    } else if (transitionPopover) {
+      transitionPopover.close();
+    }
+    if (waveform) {
+      setTimeout(() => {
+        waveform.render();
+        drawExtraTrackWaveforms();
+      }, 40);
+    }
+  }
+
+  function syncVisualPlayhead(sourceT) {
+    const editedT = player && typeof player.sourceToEditedTime === "function"
+      ? Math.max(0, player.sourceToEditedTime(sourceT))
+      : Math.max(0, Number(sourceT) || 0);
+    const monTime = $("vs-monitor-time");
+    if (monTime) monTime.textContent = formatClockDisplay(editedT);
+    if (visualTimeline && waveform) {
+      visualTimeline.updatePlayhead(editedT, waveform.viewStart, waveform.viewEnd);
+    }
+    if (state.uiMode !== "visual") return;
+    if (visualStage) {
+      visualStage.setEditedTime(editedT);
+    }
+  }
+
+  function renderVisualTimeline() {
+    syncUnifiedRailButtons();
+    if (!visualTimeline) return;
+    const vs = waveform ? waveform.viewStart : 0;
+    const ve = waveform ? waveform.viewEnd : 10;
+    // Always keep unified extra-layer stack in sync in BOTH modes
+    if (visualTimeline.isDragging()) {
+      visualTimeline.setSelected(state.visualSelected);
+      return;
+    }
+    visualTimeline.updatePlayhead(getEditedPlayheadTime(), vs, ve);
+  }
+
+  function syncVisualStudioProject(project) {
+    syncAspectBadges();
+    renderMediaLibraryGrid();
+    syncCaptionControls();
+    populateWordSyncSelect();
+
+    if (state.visualSelected && state.visualSelected.type === "clip") {
+      if (!findVisualClip(state.visualSelected.layerId, state.visualSelected.clipId)) {
+        state.visualSelected = null;
+      }
+    }
+
+    if (visualStage) {
+      visualStage.setProject(project, retimedWordsForStage(project));
+      visualStage.setSelected(state.visualSelected);
+      visualStage.setEditedTime(getEditedPlayheadTime());
+    }
+    renderVisualTimeline();
+    renderVisualInspector();
+  }
+
+  function renderMediaLibraryGrid() {
+    const grid = $("vs-media-grid");
+    if (!grid) return;
+    grid.innerHTML = "";
+    const assets = (state.project && Array.isArray(state.project.media_library)) ? state.project.media_library : [];
+    if (!assets.length) {
+      const empty = document.createElement("div");
+      empty.className = "vs-panel-hint";
+      empty.style.gridColumn = "1 / -1";
+      empty.textContent = state.project ? "No imported media yet. Click + Import Media above." : "Open a video first to import B-roll or images.";
+      grid.appendChild(empty);
+      return;
+    }
+
+    assets.forEach(asset => {
+      const card = document.createElement("div");
+      card.className = "vs-asset-card";
+      card.draggable = true;
+      card.addEventListener("dragstart", ev => {
+        if (!ev.dataTransfer) return;
+        ev.dataTransfer.setData("application/x-cutking-asset", JSON.stringify({
+          source: "library",
+          asset_id: asset.id,
+          kind: asset.kind || "image",
+          name: asset.name || ""
+        }));
+        ev.dataTransfer.effectAllowed = "copy";
+      });
+
+      const thumbWrap = document.createElement("div");
+      thumbWrap.className = "vs-asset-thumb-wrap";
+      const img = document.createElement("img");
+      img.src = "/api/media-library/" + encodeURIComponent(asset.id) + "/thumb";
+      img.alt = asset.name || asset.kind;
+      img.loading = "lazy";
+      thumbWrap.appendChild(img);
+
+      const badge = document.createElement("span");
+      badge.className = "vs-asset-kind";
+      badge.textContent = asset.kind === "video" ? "VID" : asset.kind === "audio" ? "AUD" : "IMG";
+      thumbWrap.appendChild(badge);
+      card.appendChild(thumbWrap);
+
+      const meta = document.createElement("div");
+      meta.className = "vs-asset-meta";
+      const name = document.createElement("span");
+      name.className = "vs-asset-name";
+      name.textContent = asset.name || asset.id;
+      name.title = asset.name || "";
+
+      const btns = document.createElement("div");
+      btns.className = "vs-asset-btns";
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "btn btn-xs btn-icon";
+      addBtn.textContent = "+";
+      addBtn.title = "Add to timeline at playhead";
+      addBtn.addEventListener("click", ev => {
+        ev.stopPropagation();
+        if (asset.kind === "audio") {
+          showToast("Audio assets can be added on A2+ audio layers.", false);
+          return;
+        }
+        insertVisualClip({
+          kind: asset.kind || "image",
+          asset_id: asset.id,
+          start_sec: getEditedPlayheadTime()
+        });
+      });
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn btn-xs btn-icon btn-ghost";
+      delBtn.textContent = "✕";
+      delBtn.title = "Remove from library";
+      delBtn.addEventListener("click", async ev => {
+        ev.stopPropagation();
+        try {
+          const proj = await api("/api/media-library/" + encodeURIComponent(asset.id), { method: "DELETE" });
+          applyProject(proj, { skipSettingsUI: true });
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      });
+      btns.appendChild(addBtn);
+      btns.appendChild(delBtn);
+      meta.appendChild(name);
+      meta.appendChild(btns);
+      card.appendChild(meta);
+      grid.appendChild(card);
+    });
+  }
+
+  function renderStickerGridInto(gridEl, fromModal) {
+    if (!gridEl) return;
+    gridEl.innerHTML = "";
+    if (!state.stickers.length) {
+      const empty = document.createElement("div");
+      empty.className = "vs-panel-hint";
+      empty.style.gridColumn = "1 / -1";
+      empty.textContent = "No stickers found yet.";
+      gridEl.appendChild(empty);
+      return;
+    }
+
+    state.stickers.forEach(st => {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "vs-sticker-card";
+      card.title = (st.label || st.name) + (st.source === "user" ? " (User)" : " (Built-in)");
+      card.draggable = true;
+      card.addEventListener("dragstart", ev => {
+        if (!ev.dataTransfer) return;
+        ev.dataTransfer.setData("application/x-cutking-asset", JSON.stringify({
+          source: "sticker",
+          kind: "sticker",
+          sticker_name: st.name,
+          name: st.label || st.name
+        }));
+        ev.dataTransfer.effectAllowed = "copy";
+      });
+      card.addEventListener("click", async () => {
+        if (!state.project) {
+          showToast("Open a video first to add stickers.", true);
+          return;
+        }
+        if (fromModal) {
+          $("sticker-modal-backdrop").hidden = true;
+          setUiMode("visual");
+        }
+        await insertVisualClip({
+          kind: "sticker",
+          sticker_name: st.name,
+          start_sec: getEditedPlayheadTime(),
+          duration_sec: 4.0
+        });
+      });
+
+      const checker = document.createElement("div");
+      checker.className = "vs-sticker-checker";
+      const img = document.createElement("img");
+      img.src = st.url || ("/api/stickers/file/" + encodeURIComponent(st.name));
+      img.alt = st.label || st.name;
+      img.loading = "eager";
+      checker.appendChild(img);
+
+      const lbl = document.createElement("span");
+      lbl.className = "vs-sticker-label";
+      lbl.textContent = st.label || st.name;
+
+      card.appendChild(checker);
+      card.appendChild(lbl);
+      gridEl.appendChild(card);
+    });
+  }
+
+  async function loadStickers(force) {
+    if (state.stickersLoaded && !force) {
+      renderStickerGridInto($("vs-sticker-grid"), false);
+      renderStickerGridInto($("modal-sticker-grid"), true);
+      return;
+    }
+    try {
+      const res = await api("/api/stickers");
+      state.stickers = Array.isArray(res && res.stickers) ? res.stickers : [];
+      state.stickersUserDir = (res && res.user_dir) || "";
+      state.stickersLoaded = true;
+      renderStickerGridInto($("vs-sticker-grid"), false);
+      renderStickerGridInto($("modal-sticker-grid"), true);
+    } catch (err) {
+      showToast(err.message || "Could not load stickers.", true);
+    }
+  }
+
+  async function openStickersFolder() {
+    try {
+      const res = await api("/api/stickers/open-folder", { method: "POST" });
+      showToast("Opened stickers folder: " + ((res && res.path) || ""));
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function openStickerModal() {
+    closeTopPopovers();
+    $("sticker-modal-backdrop").hidden = false;
+    await loadStickers(false);
+  }
+
+  async function ensureVisualLayer(preferredLayerId) {
+    if (!state.project) return null;
+    if (preferredLayerId && preferredLayerId !== "main" && findVisualLayer(preferredLayerId)) {
+      return preferredLayerId;
+    }
+    const layers = Array.isArray(state.project.visual_layers) ? state.project.visual_layers : [];
+    if (state.selectedVisualLayerId && findVisualLayer(state.selectedVisualLayerId)) {
+      const l = findVisualLayer(state.selectedVisualLayerId);
+      if (l && !l.locked) return l.id;
+    }
+    for (let i = layers.length - 1; i >= 0; i -= 1) {
+      if (!layers[i].locked) return layers[i].id;
+    }
+    const created = await api("/api/visual-layers", { method: "POST", body: {} });
+    applyProject(created, { skipSettingsUI: true });
+    state.selectedVisualLayerId = created.created_layer_id || (created.visual_layers && created.visual_layers.length ? created.visual_layers[created.visual_layers.length - 1].id : null);
+    return state.selectedVisualLayerId;
+  }
+
+  async function insertVisualClip(payload, preferredLayerId) {
+    if (!state.project) {
+      showToast("Open a video first.", true);
+      return;
+    }
+    try {
+      const lid = await ensureVisualLayer(preferredLayerId);
+      if (!lid) return;
+      const body = Object.assign({ start_sec: getEditedPlayheadTime() }, payload || {});
+      const res = await api("/api/visual-layers/" + encodeURIComponent(lid) + "/clips", {
+        method: "POST",
+        body: body
+      });
+      if (res.added_clip_id) {
+        state.visualSelected = { type: "clip", layerId: lid, clipId: res.added_clip_id };
+        state.selectedVisualLayerId = lid;
+        state.selectedExtraTrack = { kind: "visual", id: lid };
+      }
+      applyProject(res, { skipSettingsUI: true });
+      if (res.added_clip_id && body.kind !== "video") {
+        showToast("Added " + (body.name || body.sticker_name || body.kind) + " to timeline");
+      } else if (body.kind === "video") {
+        showToast("Added video overlay" + (res.added_audio_clip_peaks ? " + linked audio" : ""));
+      }
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function promptImportVisualMedia(targetLayerId, addToTimeline) {
+    if (!state.project) {
+      showToast("Open a video first.", true);
+      return;
+    }
+    try {
+      let chosenPath = "";
+      const dlg = await api("/api/dialog/open-visual", { method: "POST" });
+      if (dlg && dlg.cancelled) return;
+      if (dlg && dlg.path) {
+        chosenPath = dlg.path;
+      } else {
+        chosenPath = window.prompt("Enter full local path to image, video, or audio file:") || "";
+      }
+      chosenPath = chosenPath.trim();
+      if (!chosenPath) return;
+
+      const imp = await api("/api/media-library/import", {
+        method: "POST",
+        body: { path: chosenPath }
+      });
+      applyProject(imp, { skipSettingsUI: true });
+      if (addToTimeline && imp.added_asset_id) {
+        const asset = (imp.media_library || []).find(a => a.id === imp.added_asset_id);
+        if (asset && asset.kind !== "audio") {
+          await insertVisualClip({
+            kind: asset.kind,
+            asset_id: asset.id,
+            start_sec: getEditedPlayheadTime()
+          }, targetLayerId);
+        }
+      } else {
+        showToast("Imported into Studio Media Library");
+      }
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  function syncCaptionControls() {
+    const cb = (state.project && state.project.caption_burn) || {};
+    if ($("chk-vs-cap-enabled")) $("chk-vs-cap-enabled").checked = Boolean(cb.enabled);
+    const fs = Number(cb.font_size || 42);
+    if ($("sl-vs-cap-size")) $("sl-vs-cap-size").value = String(fs);
+    if ($("val-vs-cap-size")) $("val-vs-cap-size").textContent = fs + " px";
+    if ($("inp-vs-cap-color")) $("inp-vs-cap-color").value = cb.color || "#FFFFFF";
+    if ($("inp-vs-cap-bg")) $("inp-vs-cap-bg").value = cb.bg_color || "#111118";
+    const op = Math.round((cb.bg_opacity !== undefined ? Number(cb.bg_opacity) : 0.72) * 100);
+    if ($("sl-vs-cap-bg-op")) $("sl-vs-cap-bg-op").value = String(op);
+    if ($("val-vs-cap-bg-op")) $("val-vs-cap-bg-op").textContent = op + "%";
+    const yp = Math.round((cb.y_pos !== undefined ? Number(cb.y_pos) : 0.86) * 100);
+    if ($("sl-vs-cap-y")) $("sl-vs-cap-y").value = String(yp);
+    if ($("val-vs-cap-y")) $("val-vs-cap-y").textContent = yp + "%";
+    const mw = Number(cb.max_words_per_cue || 6);
+    if ($("sl-vs-cap-words")) $("sl-vs-cap-words").value = String(mw);
+    if ($("val-vs-cap-words")) $("val-vs-cap-words").textContent = String(mw);
+  }
+
+  async function patchSequence(body, toastMsg) {
+    if (!state.project) return;
+    try {
+      const proj = await api("/api/sequence", { method: "PATCH", body: body });
+      applyProject(proj, { skipSettingsUI: true });
+      if (toastMsg) showToast(toastMsg);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function patchVisualClip(layerId, clipId, patch, skipFullRender) {
+    if (!state.project) return;
+    try {
+      const proj = await api(
+        "/api/visual-layers/" + encodeURIComponent(layerId) + "/clips/" + encodeURIComponent(clipId),
+        { method: "PATCH", body: patch }
+      );
+      if (patch.target_layer_id) {
+        state.visualSelected = { type: "clip", layerId: patch.target_layer_id, clipId };
+        state.selectedVisualLayerId = patch.target_layer_id;
+        state.selectedExtraTrack = { kind: "visual", id: patch.target_layer_id };
+      }
+      applyProject(proj, { skipSettingsUI: !skipFullRender });
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  function populateWordSyncSelect() {
+    const sel = $("sel-vs-sync-word");
+    if (!sel) return;
+    sel.innerHTML = "";
+    const kept = retimedWordsForStage(state.project);
+    if (!kept.length) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = "Transcribe video first…";
+      sel.appendChild(opt);
+      return;
+    }
+    const maxItems = Math.min(kept.length, 300);
+    for (let i = 0; i < maxItems; i += 1) {
+      const w = kept[i];
+      const opt = document.createElement("option");
+      opt.value = String(w.id);
+      opt.dataset.start = String(w.start.toFixed(3));
+      opt.textContent = w.start.toFixed(1) + "s — " + w.text;
+      sel.appendChild(opt);
+    }
+  }
+
+  function populateInspectorDropdowns() {
+    const stageLib = window.CutKingVisualStage;
+    if (!stageLib) return;
+    const fillTr = sel => {
+      if (!sel || sel.options.length) return;
+      stageLib.TRANSITION_CATALOG.forEach(tr => {
+        const opt = document.createElement("option");
+        opt.value = tr.id;
+        opt.textContent = (tr.icon ? tr.icon + " " : "") + tr.label;
+        sel.appendChild(opt);
+      });
+    };
+    fillTr($("sel-vs-tr-in"));
+    fillTr($("sel-vs-tr-out"));
+
+    const mSel = $("sel-vs-motion");
+    if (mSel && !mSel.options.length) {
+      stageLib.MOTION_PRESETS.forEach(mp => {
+        const opt = document.createElement("option");
+        opt.value = mp.id;
+        opt.textContent = mp.label;
+        opt.title = mp.desc || "";
+        mSel.appendChild(opt);
+      });
+    }
+  }
+
+  function getActiveInspectorTarget() {
+    if (!state.project || !state.visualSelected) return null;
+    if (state.visualSelected.type === "main") {
+      return { type: "main", data: state.project.main_video_transform || {} };
+    }
+    if (state.visualSelected.type === "clip") {
+      const found = findVisualClip(state.visualSelected.layerId, state.visualSelected.clipId);
+      if (found) return { type: "clip", layer: found.layer, data: found.clip };
+    }
+    return null;
+  }
+
+  function renderInspectorKeyframes(target) {
+    const list = $("vs-kf-list");
+    const clearBtn = $("btn-vs-kf-clear");
+    if (!list) return;
+    list.innerHTML = "";
+    const kfs = Array.isArray(target.data.keyframes) ? target.data.keyframes : [];
+    if (clearBtn) clearBtn.hidden = kfs.length === 0;
+    if (!kfs.length) {
+      const empty = document.createElement("div");
+      empty.className = "vs-panel-hint";
+      empty.style.margin = "0";
+      empty.textContent = "No keyframes yet. Move playhead and click ◆ Add Keyframe.";
+      list.appendChild(empty);
+      return;
+    }
+
+    const easings = (window.CutKingVisualStage && window.CutKingVisualStage.EASINGS) || ["linear", "ease_in", "ease_out", "ease_in_out", "bounce"];
+    const labels = (window.CutKingVisualStage && window.CutKingVisualStage.EASING_LABELS) || {};
+
+    kfs.forEach((kf, idx) => {
+      const row = document.createElement("div");
+      row.className = "vs-kf-pill";
+      const tSpan = document.createElement("span");
+      tSpan.textContent = "◆ " + Number(kf.time_offset_sec || 0).toFixed(2) + "s";
+      tSpan.style.cursor = "pointer";
+      tSpan.title = "Jump playhead to this keyframe";
+      tSpan.addEventListener("click", () => {
+        if (!player) return;
+        const editedTarget = target.type === "main"
+          ? Number(kf.time_offset_sec || 0)
+          : (Number(target.data.start_sec) || 0) + Number(kf.time_offset_sec || 0);
+        const srcT = typeof player.editedToSourceTime === "function" ? player.editedToSourceTime(editedTarget) : editedTarget;
+        player.seek(srcT, { play: false });
+      });
+
+      const easeSel = document.createElement("select");
+      easeSel.className = "select-input select-xs";
+      easings.forEach(eId => {
+        const opt = document.createElement("option");
+        opt.value = eId;
+        opt.textContent = labels[eId] || eId;
+        easeSel.appendChild(opt);
+      });
+      easeSel.value = kf.easing || "ease_in_out";
+      easeSel.addEventListener("change", () => {
+        const nextKfs = kfs.map((item, j) => j === idx ? Object.assign({}, item, { easing: easeSel.value }) : item);
+        if (target.type === "main") {
+          patchSequence({ main_video_transform: { keyframes: nextKfs } });
+        } else {
+          patchVisualClip(target.layer.id, target.data.id, { keyframes: nextKfs });
+        }
+      });
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn btn-xs btn-icon btn-ghost";
+      delBtn.textContent = "✕";
+      delBtn.addEventListener("click", () => {
+        const nextKfs = kfs.filter((_, j) => j !== idx);
+        if (target.type === "main") {
+          patchSequence({ main_video_transform: { keyframes: nextKfs } });
+        } else {
+          patchVisualClip(target.layer.id, target.data.id, { keyframes: nextKfs });
+        }
+      });
+
+      row.appendChild(tSpan);
+      row.appendChild(easeSel);
+      row.appendChild(delBtn);
+      list.appendChild(row);
+    });
+  }
+
+  function renderVisualInspector() {
+    populateInspectorDropdowns();
+    const target = getActiveInspectorTarget();
+    const emptyEl = $("vs-insp-empty");
+    const ctrlEl = $("vs-insp-controls");
+    const titleEl = $("vs-insp-title");
+    const badgeEl = $("vs-insp-badge");
+    if (!emptyEl || !ctrlEl) return;
+
+    if (!target) {
+      if (titleEl) titleEl.textContent = "Select a clip or click the movie";
+      if (badgeEl) badgeEl.textContent = "—";
+      emptyEl.hidden = false;
+      ctrlEl.hidden = true;
+      return;
+    }
+
+    emptyEl.hidden = true;
+    ctrlEl.hidden = false;
+    const isMain = target.type === "main";
+    const d = target.data;
+
+    if (titleEl) titleEl.textContent = isMain ? "V1 — Main Movie" : (d.name || d.kind || "Clip");
+    if (badgeEl) {
+      if (isMain) {
+        badgeEl.textContent = "V1";
+      } else {
+        const layers = (state.project && state.project.visual_layers) || [];
+        const lIdx = layers.findIndex(l => l.id === target.layer.id);
+        badgeEl.textContent = "V" + (lIdx + 2);
+      }
+    }
+
+    const xPct = Math.round((d.x !== undefined ? Number(d.x) : 0.5) * 100);
+    const yPct = Math.round((d.y !== undefined ? Number(d.y) : 0.5) * 100);
+    const sPct = Math.round((d.scale !== undefined ? Number(d.scale) : (isMain ? 1.0 : 0.45)) * 100);
+    const rot = Math.round(Number(d.rotation || 0));
+    const op = Math.round((d.opacity !== undefined ? Number(d.opacity) : 1.0) * 100);
+
+    $("sl-vs-x").value = String(xPct); $("val-vs-x").textContent = xPct + "%";
+    $("sl-vs-y").value = String(yPct); $("val-vs-y").textContent = yPct + "%";
+    $("sl-vs-scale").value = String(Math.max(10, Math.min(300, sPct))); $("val-vs-scale").textContent = sPct + "%";
+    $("sl-vs-rot").value = String(Math.max(-180, Math.min(180, rot))); $("val-vs-rot").textContent = rot + "°";
+    $("sl-vs-opacity").value = String(op); $("val-vs-opacity").textContent = op + "%";
+    $("btn-vs-flip-h").classList.toggle("active", Boolean(d.flip_h));
+    $("btn-vs-flip-v").classList.toggle("active", Boolean(d.flip_v));
+
+    const fitSel = $("sel-vs-fit");
+    const blurOpt = fitSel.querySelector('option[value="blur_fill"]');
+    if (blurOpt) blurOpt.hidden = !isMain;
+    fitSel.value = isMain
+      ? ((state.project.sequence && state.project.sequence.fit_mode) || "fit")
+      : (d.fit_mode || "fit");
+
+    $("vs-sec-color").hidden = !isMain;
+    if (isMain) {
+      const br = Math.round((d.brightness !== undefined ? Number(d.brightness) : 1.0) * 100);
+      const co = Math.round((d.contrast !== undefined ? Number(d.contrast) : 1.0) * 100);
+      const sa = Math.round((d.saturation !== undefined ? Number(d.saturation) : 1.0) * 100);
+      $("sl-vs-bright").value = String(br); $("val-vs-bright").textContent = br + "%";
+      $("sl-vs-contrast").value = String(co); $("val-vs-contrast").textContent = co + "%";
+      $("sl-vs-sat").value = String(sa); $("val-vs-sat").textContent = sa + "%";
+    }
+
+    const isText = !isMain && d.kind === "text";
+    $("vs-sec-text").hidden = !isText;
+    if (isText) {
+      const ts = d.text_style || {};
+      $("ta-vs-text").value = d.text_content || "";
+      const fsz = Number(ts.font_size || 48);
+      $("sl-vs-txt-size").value = String(fsz); $("val-vs-txt-size").textContent = String(fsz);
+      const bgOp = Math.round((ts.bg_opacity !== undefined ? Number(ts.bg_opacity) : 0.72) * 100);
+      $("sl-vs-txt-bgop").value = String(bgOp); $("val-vs-txt-bgop").textContent = bgOp + "%";
+      $("inp-vs-txt-color").value = ts.color || "#FFFFFF";
+      $("inp-vs-txt-bg").value = ts.bg_color || "#111118";
+      $("btn-vs-txt-bold").classList.toggle("active", ts.bold !== false);
+      $("sel-vs-txt-align").value = ts.align || "center";
+    }
+
+    $("vs-sec-transitions").hidden = isMain;
+    $("vs-motion-preset-row").hidden = isMain;
+    $("vs-sec-word-sync").hidden = isMain;
+    $("vs-sec-actions").hidden = isMain;
+
+    if (!isMain) {
+      $("sel-vs-tr-in").value = d.transition_in || "none";
+      $("inp-vs-tr-in-dur").value = String(Number(d.transition_in_sec || 0.5).toFixed(1));
+      $("sel-vs-tr-out").value = d.transition_out || "none";
+      $("inp-vs-tr-out-dur").value = String(Number(d.transition_out_sec || 0.5).toFixed(1));
+      $("sel-vs-motion").value = d.motion_preset || "none";
+      $("btn-vs-unlink").hidden = !d.linked_audio_clip_id;
+    }
+
+    renderInspectorKeyframes(target);
+  }
+
+  function commitInspectorPatch(patch) {
+    const target = getActiveInspectorTarget();
+    if (!target) return;
+    if (target.type === "main") {
+      patchSequence({ main_video_transform: patch });
+    } else {
+      patchVisualClip(target.layer.id, target.data.id, patch);
+    }
+  }
+
+  function previewInspectorLive(patch) {
+    const target = getActiveInspectorTarget();
+    if (!target) return;
+    Object.assign(target.data, patch);
+    if (visualStage) visualStage.render();
+  }
+
+  function updateSequenceAspectLive() {
+    const w = parseInt($("inp-seq-w").value, 10) || 0;
+    const h = parseInt($("inp-seq-h").value, 10) || 0;
+    $("seq-aspect-live").textContent = computeAspectLabel(w, h);
+  }
+
+  function openSequenceModal() {
+    if (!state.project) {
+      showToast("Open a video first to configure Sequence Settings.", true);
+      return;
+    }
+    closeTopPopovers();
+    const seq = state.project.sequence || {};
+    $("inp-seq-w").value = String(Number(seq.width || 0));
+    $("inp-seq-h").value = String(Number(seq.height || 0));
+    const fpsKey = Number(seq.fps_num || 0) > 0 ? (seq.fps_num + "/" + (seq.fps_den || 1)) : "0";
+    const fpsSel = $("sel-seq-fps");
+    fpsSel.value = Array.from(fpsSel.options).some(o => o.value === fpsKey) ? fpsKey : "0";
+    $("sel-seq-fit").value = seq.fit_mode || "fit";
+    $("inp-seq-bg").value = seq.bg_color || "#000000";
+    $("chk-seq-scale-motion").checked = seq.scale_motion_proportionally !== false;
+    updateSequenceAspectLive();
+    $("sequence-modal-backdrop").hidden = false;
+  }
+
+  function bindVideoStageResizer() {
+    const resizer = $("video-stage-resizer");
+    const stage = $("video-stage");
+    if (!resizer || !stage) return;
+    let dragging = false;
+    let startY = 0;
+    let startH = 132;
+    resizer.addEventListener("pointerdown", ev => {
+      if (ev.button !== 0) return;
+      dragging = true;
+      startY = ev.clientY;
+      startH = stage.getBoundingClientRect().height || 132;
+      resizer.classList.add("is-dragging");
+      ev.preventDefault();
+      try { resizer.setPointerCapture(ev.pointerId); } catch (_) {}
+    });
+    resizer.addEventListener("pointermove", ev => {
+      if (!dragging) return;
+      const nextH = Math.max(96, Math.min(420, Math.round(startH + (ev.clientY - startY))));
+      state.visualStageHeightPx = nextH;
+      stage.style.maxHeight = nextH + "px";
+      stage.style.height = nextH + "px";
+    });
+    const endDrag = ev => {
+      if (!dragging) return;
+      dragging = false;
+      resizer.classList.remove("is-dragging");
+      try { resizer.releasePointerCapture(ev.pointerId); } catch (_) {}
+    };
+    resizer.addEventListener("pointerup", endDrag);
+    resizer.addEventListener("pointercancel", endDrag);
+    resizer.addEventListener("dblclick", () => {
+      state.visualStageHeightPx = null;
+      stage.style.maxHeight = "";
+      stage.style.height = "";
+    });
+  }
+
+  const PANE_SIZES_KEY = "cutking_pane_sizes_v1";
+
+  function loadPaneSizes() {
+    try {
+      const raw = localStorage.getItem(PANE_SIZES_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function savePaneSize(key, val) {
+    try {
+      const all = loadPaneSizes();
+      if (val === null || val === undefined) delete all[key];
+      else all[key] = Math.round(val);
+      localStorage.setItem(PANE_SIZES_KEY, JSON.stringify(all));
+    } catch (_) {}
+  }
+
+  function bindHorizontalSplitter(splitterId, cssVar, opts) {
+    const splitter = $(splitterId);
+    if (!splitter) return;
+    const minPx = opts.minPx || 160;
+    const maxPx = opts.maxPx || 680;
+    const invert = Boolean(opts.invert);
+    const storageKey = opts.storageKey || splitterId;
+    const onResize = typeof opts.onResize === "function" ? opts.onResize : () => {};
+
+    const getDynamicMax = () => {
+      const cap = typeof opts.getMaxPx === "function" ? opts.getMaxPx() : maxPx;
+      return Math.max(minPx, Math.min(maxPx, cap));
+    };
+
+    const applyPx = px => {
+      const clamped = Math.max(minPx, Math.min(getDynamicMax(), Math.round(px)));
+      document.documentElement.style.setProperty(cssVar, clamped + "px");
+      return clamped;
+    };
+
+    // Restore persisted size safely clamped to current viewport
+    const saved = loadPaneSizes();
+    if (Number.isFinite(Number(saved[storageKey]))) {
+      applyPx(Number(saved[storageKey]));
+    }
+
+    let dragging = false;
+    let startX = 0;
+    let startPx = 0;
+    let rafId = null;
+
+    splitter.addEventListener("pointerdown", ev => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      dragging = true;
+      startX = ev.clientX;
+      const targetEl = opts.measureTargetId ? $(opts.measureTargetId) : null;
+      startPx = targetEl ? targetEl.getBoundingClientRect().width : (opts.defaultPx || 280);
+      splitter.classList.add("is-dragging");
+      document.body.classList.add("is-col-resizing");
+      try { splitter.setPointerCapture(ev.pointerId); } catch (_) {}
+    });
+
+    splitter.addEventListener("pointermove", ev => {
+      if (!dragging) return;
+      const dx = ev.clientX - startX;
+      const nextPx = invert ? startPx - dx : startPx + dx;
+      const applied = applyPx(nextPx);
+      savePaneSize(storageKey, applied);
+      if (rafId === null) {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          onResize();
+        });
+      }
+    });
+
+    const endDrag = ev => {
+      if (!dragging) return;
+      dragging = false;
+      splitter.classList.remove("is-dragging");
+      document.body.classList.remove("is-col-resizing");
+      try { splitter.releasePointerCapture(ev.pointerId); } catch (_) {}
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      onResize();
+    };
+    splitter.addEventListener("pointerup", endDrag);
+    splitter.addEventListener("pointercancel", endDrag);
+    splitter.addEventListener("dblclick", () => {
+      document.documentElement.style.removeProperty(cssVar);
+      savePaneSize(storageKey, null);
+      onResize();
+    });
+  }
+
+  function initPaneSplitters() {
+    const refreshLayout = () => {
+      if (waveform) waveform.resize();
+      drawExtraTrackWaveforms();
+      if (visualStage) visualStage.render();
+    };
+    bindHorizontalSplitter("splitter-text-cols", "--text-right-width", {
+      defaultPx: 540,
+      minPx: 340,
+      maxPx: 760,
+      invert: true,
+      measureTargetId: "right-pane",
+      storageKey: "text_right",
+      getMaxPx: () => Math.max(360, window.innerWidth - 380),
+      onResize: refreshLayout
+    });
+    bindHorizontalSplitter("splitter-vs-left", "--vs-left-width", {
+      defaultPx: 256,
+      minPx: 180,
+      maxPx: 440,
+      invert: false,
+      measureTargetId: "vs-library-pane",
+      storageKey: "vs_left",
+      getMaxPx: () => Math.max(220, window.innerWidth - 560),
+      onResize: refreshLayout
+    });
+    bindHorizontalSplitter("splitter-vs-right", "--vs-right-width", {
+      defaultPx: 284,
+      minPx: 220,
+      maxPx: 460,
+      invert: true,
+      measureTargetId: "visual-inspector",
+      storageKey: "vs_right",
+      getMaxPx: () => Math.max(240, window.innerWidth - 540),
+      onResize: refreshLayout
+    });
+    bindHorizontalSplitter("splitter-track-rail", "--track-rail-width", {
+      defaultPx: 212,
+      minPx: 158,
+      maxPx: 320,
+      invert: false,
+      measureTargetId: "extra-track-headers",
+      storageKey: "track_rail",
+      getMaxPx: () => Math.max(180, Math.round(window.innerWidth * 0.30)),
+      onResize: refreshLayout
+    });
+    window.addEventListener("resize", () => {
+      const saved = loadPaneSizes();
+      if (saved.text_right && saved.text_right > window.innerWidth - 380) {
+        document.documentElement.style.setProperty("--text-right-width", Math.max(340, window.innerWidth - 380) + "px");
+      }
+      if (saved.vs_left && saved.vs_left > window.innerWidth - 560) {
+        document.documentElement.style.setProperty("--vs-left-width", Math.max(180, window.innerWidth - 560) + "px");
+      }
+      if (saved.vs_right && saved.vs_right > window.innerWidth - 540) {
+        document.documentElement.style.setProperty("--vs-right-width", Math.max(220, window.innerWidth - 540) + "px");
+      }
+    });
+  }
+
+  function initVisualStudio() {
+    bindVideoStageResizer();
+    initPaneSplitters();
+
+    // Top-left View ▾ mode menu
+    const modeBtn = $("btn-mode-view");
+    const modeMenu = $("mode-view-menu");
+    if (modeBtn && modeMenu) {
+      modeBtn.addEventListener("click", ev => {
+        ev.stopPropagation();
+        toggleModeMenu();
+      });
+      $("menu-mode-text").addEventListener("click", () => {
+        closeTopPopovers();
+        setUiMode("text");
+      });
+      $("menu-mode-visual").addEventListener("click", () => {
+        closeTopPopovers();
+        setUiMode("visual");
+      });
+      $("menu-open-sequence").addEventListener("click", openSequenceModal);
+      $("menu-open-stickers").addEventListener("click", openStickerModal);
+      $("menu-open-gpu").addEventListener("click", () => {
+        closeTopPopovers();
+        openCudaLicenseModal();
+      });
+      document.addEventListener("mousedown", ev => {
+        if (!modeMenu.hidden && !modeMenu.contains(ev.target) && !modeBtn.contains(ev.target)) {
+          toggleModeMenu(false);
+        }
+      });
+    }
+
+    // Visual Stage Compositor
+    const canvas = $("visual-stage-canvas");
+    if (canvas && window.CutKingVisualStage) {
+      visualStage = new window.CutKingVisualStage.VisualStageCompositor(canvas, $("preview-video"), {
+        onSelect: target => {
+          state.visualSelected = target;
+          if (target && target.type === "clip") {
+            state.selectedVisualLayerId = target.layerId;
+            state.selectedExtraTrack = { kind: "visual", id: target.layerId };
+          }
+          renderVisualInspector();
+          if (visualTimeline) visualTimeline.setSelected(target);
+          syncUnifiedRailButtons();
+        },
+        onTransformLive: (target, patch) => {
+          if (!target || !patch) return;
+          if (patch.x !== undefined) { const xp = Math.round(patch.x * 100); $("sl-vs-x").value = String(xp); $("val-vs-x").textContent = xp + "%"; }
+          if (patch.y !== undefined) { const yp = Math.round(patch.y * 100); $("sl-vs-y").value = String(yp); $("val-vs-y").textContent = yp + "%"; }
+          if (patch.scale !== undefined) { const sp = Math.round(patch.scale * 100); $("sl-vs-scale").value = String(Math.max(10, Math.min(300, sp))); $("val-vs-scale").textContent = sp + "%"; }
+          if (patch.rotation !== undefined) { const rp = Math.round(patch.rotation); $("sl-vs-rot").value = String(Math.max(-180, Math.min(180, rp))); $("val-vs-rot").textContent = rp + "°"; }
+        },
+        onTransformCommit: (target, patch) => {
+          if (!target || !patch) return;
+          if (target.type === "main") {
+            patchSequence({ main_video_transform: patch });
+          } else if (target.type === "clip") {
+            patchVisualClip(target.layerId, target.clipId, patch);
+          }
+        }
+      });
+    }
+
+    // Visual Timeline Controller (rendered inside the unified extra-tracks stack!)
+    if (window.CutKingVisualTimeline) {
+      transitionPopover = new window.CutKingVisualTimeline.TransitionPopover();
+      visualTimeline = new window.CutKingVisualTimeline.VisualTimelineController(
+        $("extra-track-headers"),
+        $("extra-tracks-lanes"),
+        {
+          onAddLayer: async () => {
+            if (!state.project) return;
+            const proj = await api("/api/visual-layers", { method: "POST", body: {} });
+            state.selectedVisualLayerId = proj.created_layer_id || null;
+            if (proj.created_layer_id) {
+              state.selectedExtraTrack = { kind: "visual", id: proj.created_layer_id };
+            }
+            applyProject(proj, { skipSettingsUI: true });
+          },
+          onReorderLayer: async (lid, dir) => {
+            try {
+              const apiDir = dir === "up" ? "down" : "up";
+              const proj = await api("/api/visual-layers/reorder", { method: "POST", body: { layer_id: lid, direction: apiDir } });
+              applyProject(proj, { skipSettingsUI: true });
+            } catch (err) { showToast(err.message, true); }
+          },
+          onToggleLayer: async (lid, patch) => {
+            try {
+              const proj = await api("/api/visual-layers/" + encodeURIComponent(lid), { method: "PATCH", body: patch });
+              applyProject(proj, { skipSettingsUI: true });
+            } catch (err) { showToast(err.message, true); }
+          },
+          onDeleteLayer: async lid => {
+            try {
+              const proj = await api("/api/visual-layers/" + encodeURIComponent(lid), { method: "DELETE" });
+              if (state.visualSelected && state.visualSelected.layerId === lid) state.visualSelected = null;
+              if (state.selectedExtraTrack && state.selectedExtraTrack.kind === "visual" && state.selectedExtraTrack.id === lid) {
+                state.selectedExtraTrack = null;
+              }
+              applyProject(proj, { skipSettingsUI: true });
+            } catch (err) { showToast(err.message, true); }
+          },
+          onSelectLayer: lid => {
+            state.selectedVisualLayerId = lid;
+            state.selectedExtraTrack = { kind: "visual", id: lid };
+            state.visualSelected = { type: "layer", layerId: lid };
+            renderMultiTrackUI();
+          },
+          onSelectClip: (lid, cid, opts) => {
+            if (lid === "main" || cid === "main") {
+              state.visualSelected = { type: "main" };
+            } else {
+              state.selectedVisualLayerId = lid;
+              state.selectedExtraTrack = { kind: "visual", id: lid };
+              state.visualSelected = { type: "clip", layerId: lid, clipId: cid };
+            }
+            if (visualStage) visualStage.setSelected(state.visualSelected);
+            renderVisualInspector();
+            if (opts && opts.skipTimelineRender) {
+              syncUnifiedRailButtons();
+            } else {
+              renderMultiTrackUI();
+            }
+          },
+          onOpenClipInVisual: (lid, cid) => {
+            state.selectedVisualLayerId = lid;
+            state.selectedExtraTrack = { kind: "visual", id: lid };
+            state.visualSelected = { type: "clip", layerId: lid, clipId: cid };
+            if (state.uiMode !== "visual") {
+              setUiMode("visual");
+            } else {
+              if (visualStage) visualStage.setSelected(state.visualSelected);
+              renderVisualInspector();
+              renderMultiTrackUI();
+            }
+          },
+          onMoveClip: (lid, cid, patch) => patchVisualClip(lid, cid, patch),
+          onSplitClip: async (lid, cid, t) => {
+            try {
+              const proj = await api("/api/visual-layers/" + encodeURIComponent(lid) + "/clips/" + encodeURIComponent(cid) + "/split", {
+                method: "POST",
+                body: { split_time_sec: t }
+              });
+              applyProject(proj, { skipSettingsUI: true });
+              showToast("Clip split at " + Number(t).toFixed(2) + "s");
+            } catch (err) { showToast(err.message, true); }
+          },
+          onDuplicateClip: async (lid, cid) => {
+            try {
+              const proj = await api("/api/visual-layers/" + encodeURIComponent(lid) + "/clips/" + encodeURIComponent(cid) + "/duplicate", { method: "POST" });
+              applyProject(proj, { skipSettingsUI: true });
+            } catch (err) { showToast(err.message, true); }
+          },
+          onDeleteClip: async (lid, cid) => {
+            try {
+              const proj = await api("/api/visual-layers/" + encodeURIComponent(lid) + "/clips/" + encodeURIComponent(cid), { method: "DELETE" });
+              if (state.visualSelected && state.visualSelected.clipId === cid) state.visualSelected = null;
+              applyProject(proj, { skipSettingsUI: true });
+            } catch (err) { showToast(err.message, true); }
+          },
+          onUnlinkClip: async (lid, cid) => {
+            try {
+              const proj = await api("/api/visual/unlink", { method: "POST", body: { target: "clip", layer_id: lid, clip_id: cid } });
+              applyProject(proj, { skipSettingsUI: true });
+              showToast("Audio unlinked");
+            } catch (err) { showToast(err.message, true); }
+          },
+          onToggleMainLink: async () => {
+            try {
+              const proj = await api("/api/visual/unlink", { method: "POST", body: { target: "main" } });
+              applyProject(proj, { skipSettingsUI: true });
+            } catch (err) { showToast(err.message, true); }
+          },
+          onOpenTransitionPopover: (anchorEl, lid, cid, edge) => {
+            const found = findVisualClip(lid, cid);
+            if (!found || !transitionPopover) return;
+            const c = found.clip;
+            transitionPopover.open(anchorEl, {
+              edge,
+              currentId: edge === "out" ? c.transition_out : c.transition_in,
+              currentDuration: edge === "out" ? c.transition_out_sec : c.transition_in_sec,
+              onApply: (trId, dur) => {
+                const patch = edge === "out"
+                  ? { transition_out: trId, transition_out_sec: dur }
+                  : { transition_in: trId, transition_in_sec: dur };
+                patchVisualClip(lid, cid, patch);
+              },
+              onClear: () => {
+                const patch = edge === "out" ? { transition_out: "none" } : { transition_in: "none" };
+                patchVisualClip(lid, cid, patch);
+              }
+            });
+          },
+          onAddMediaPrompt: lid => promptImportVisualMedia(lid, true),
+          onDropAsset: async (lid, dt, startSec) => {
+            if (!dt) return;
+            const raw = dt.getData("application/x-cutking-asset");
+            if (!raw) return;
+            try {
+              const info = JSON.parse(raw);
+              if (info.source === "sticker" && info.sticker_name) {
+                await insertVisualClip({ kind: "sticker", sticker_name: info.sticker_name, start_sec: startSec }, lid);
+              } else if (info.asset_id && info.kind !== "audio") {
+                await insertVisualClip({ kind: info.kind || "image", asset_id: info.asset_id, start_sec: startSec }, lid);
+              }
+            } catch (_) {}
+          },
+          isSnapEnabled: isSnapEnabled,
+          snapTime: snapTimeIfEnabled
+        }
+      );
+    }
+
+    // Unified rail "+ Video" button (works in BOTH Text & Visual modes!)
+    if ($("btn-vlayer-add")) {
+      $("btn-vlayer-add").addEventListener("click", async () => {
+        if (!state.project) return;
+        try {
+          const proj = await api("/api/visual-layers", { method: "POST", body: {} });
+          state.selectedVisualLayerId = proj.created_layer_id || null;
+          if (proj.created_layer_id) {
+            state.selectedExtraTrack = { kind: "visual", id: proj.created_layer_id };
+          }
+          applyProject(proj, { skipSettingsUI: true });
+          showToast("Added visual overlay layer");
+        } catch (err) { showToast(err.message, true); }
+      });
+    }
+
+    // Studio Library tabs
+    document.querySelectorAll(".vs-tab").forEach(tab => {
+      tab.addEventListener("click", () => {
+        const key = tab.dataset.vsTab;
+        document.querySelectorAll(".vs-tab").forEach(t => {
+          const act = t.dataset.vsTab === key;
+          t.classList.toggle("is-active", act);
+          t.setAttribute("aria-selected", act ? "true" : "false");
+        });
+        document.querySelectorAll(".vs-tab-body").forEach(p => {
+          p.hidden = p.dataset.vsPanel !== key;
+        });
+        if (key === "stickers") loadStickers(false);
+      });
+    });
+
+    $("btn-vs-import-media").addEventListener("click", () => promptImportVisualMedia(null, false));
+    $("btn-vs-stickers-folder").addEventListener("click", openStickersFolder);
+    $("btn-vs-stickers-refresh").addEventListener("click", () => loadStickers(true));
+    $("btn-modal-stickers-folder").addEventListener("click", openStickersFolder);
+    $("btn-modal-stickers-refresh").addEventListener("click", () => loadStickers(true));
+    $("btn-sticker-modal-close").addEventListener("click", () => { $("sticker-modal-backdrop").hidden = true; });
+    $("btn-sticker-modal-ok").addEventListener("click", () => { $("sticker-modal-backdrop").hidden = true; });
+    $("sticker-modal-backdrop").addEventListener("click", ev => {
+      if (ev.target === $("sticker-modal-backdrop")) $("sticker-modal-backdrop").hidden = true;
+    });
+
+    // Title preset buttons
+    document.querySelectorAll(".vs-title-card").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const preset = TITLE_PRESETS[btn.dataset.titlePreset];
+        if (!preset) return;
+        insertVisualClip({
+          kind: "text",
+          name: preset.name,
+          text_content: preset.text_content,
+          text_style: preset.text_style,
+          x: preset.x,
+          y: preset.y,
+          scale: preset.scale,
+          duration_sec: 4.0
+        });
+      });
+    });
+
+    // Burned-in captions controls
+    const bindCapSlider = (slId, valId, fmt, key, div) => {
+      const sl = $(slId);
+      if (!sl) return;
+      sl.addEventListener("input", () => {
+        const v = Number(sl.value);
+        if ($(valId)) $(valId).textContent = fmt(v);
+        if (state.project && state.project.caption_burn) {
+          state.project.caption_burn[key] = div ? v / div : v;
+          if (visualStage) visualStage.render();
+        }
+      });
+      sl.addEventListener("change", () => {
+        const v = Number(sl.value);
+        patchSequence({ caption_burn: { [key]: div ? v / div : v } });
+      });
+    };
+    $("chk-vs-cap-enabled").addEventListener("change", ev => patchSequence({ caption_burn: { enabled: ev.target.checked } }));
+    bindCapSlider("sl-vs-cap-size", "val-vs-cap-size", v => v + " px", "font_size", 0);
+    bindCapSlider("sl-vs-cap-bg-op", "val-vs-cap-bg-op", v => v + "%", "bg_opacity", 100);
+    bindCapSlider("sl-vs-cap-y", "val-vs-cap-y", v => v + "%", "y_pos", 100);
+    bindCapSlider("sl-vs-cap-words", "val-vs-cap-words", v => String(v), "max_words_per_cue", 0);
+    $("inp-vs-cap-color").addEventListener("change", ev => patchSequence({ caption_burn: { color: ev.target.value } }));
+    $("inp-vs-cap-bg").addEventListener("change", ev => patchSequence({ caption_burn: { bg_color: ev.target.value } }));
+
+    // Monitor controls
+    document.querySelectorAll(".vs-aspect-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const aspect = btn.dataset.aspect;
+        if (aspect === "16:9") patchSequence({ sequence: { width: 1280, height: 720, fit_mode: "fit" } }, "Sequence set to 16:9 (1280×720)");
+        else if (aspect === "9:16") patchSequence({ sequence: { width: 720, height: 1280, fit_mode: "blur_fill" } }, "Sequence set to 9:16 Shorts (Blur Fill)");
+        else if (aspect === "1:1") patchSequence({ sequence: { width: 1080, height: 1080, fit_mode: "blur_fill" } }, "Sequence set to 1:1 Square");
+      });
+    });
+    $("btn-vs-seq-settings").addEventListener("click", openSequenceModal);
+    $("btn-vs-back-text").addEventListener("click", () => setUiMode("text"));
+    $("btn-vs-select-main").addEventListener("click", () => {
+      state.visualSelected = { type: "main" };
+      if (visualStage) visualStage.setSelected(state.visualSelected);
+      renderVisualInspector();
+      renderVisualTimeline();
+    });
+    $("btn-vs-reset-sel").addEventListener("click", () => {
+      const target = getActiveInspectorTarget();
+      if (!target) {
+        patchSequence({ main_video_transform: { x: 0.5, y: 0.5, scale: 1.0, rotation: 0.0, opacity: 1.0 } }, "Reset V1 framing");
+        return;
+      }
+      if (target.type === "main") {
+        patchSequence({ main_video_transform: { x: 0.5, y: 0.5, scale: 1.0, rotation: 0.0, opacity: 1.0, flip_h: false, flip_v: false } }, "Reset V1 transform");
+      } else {
+        patchVisualClip(target.layer.id, target.data.id, { x: 0.5, y: 0.5, scale: target.data.kind === "text" ? 1.0 : 0.45, rotation: 0.0, opacity: 1.0, flip_h: false, flip_v: false });
+      }
+    });
+
+    // Inspector sliders
+    const bindTrSlider = (slId, valId, fmt, key, div) => {
+      const sl = $(slId);
+      if (!sl) return;
+      sl.addEventListener("input", () => {
+        const v = Number(sl.value);
+        $(valId).textContent = fmt(v);
+        previewInspectorLive({ [key]: div ? v / div : v });
+      });
+      sl.addEventListener("change", () => {
+        const v = Number(sl.value);
+        commitInspectorPatch({ [key]: div ? v / div : v });
+      });
+    };
+    bindTrSlider("sl-vs-x", "val-vs-x", v => v + "%", "x", 100);
+    bindTrSlider("sl-vs-y", "val-vs-y", v => v + "%", "y", 100);
+    bindTrSlider("sl-vs-scale", "val-vs-scale", v => v + "%", "scale", 100);
+    bindTrSlider("sl-vs-rot", "val-vs-rot", v => v + "°", "rotation", 0);
+    bindTrSlider("sl-vs-opacity", "val-vs-opacity", v => v + "%", "opacity", 100);
+    bindTrSlider("sl-vs-bright", "val-vs-bright", v => v + "%", "brightness", 100);
+    bindTrSlider("sl-vs-contrast", "val-vs-contrast", v => v + "%", "contrast", 100);
+    bindTrSlider("sl-vs-sat", "val-vs-sat", v => v + "%", "saturation", 100);
+
+    $("btn-vs-flip-h").addEventListener("click", () => {
+      const t = getActiveInspectorTarget();
+      if (t) commitInspectorPatch({ flip_h: !t.data.flip_h });
+    });
+    $("btn-vs-flip-v").addEventListener("click", () => {
+      const t = getActiveInspectorTarget();
+      if (t) commitInspectorPatch({ flip_v: !t.data.flip_v });
+    });
+    $("sel-vs-fit").addEventListener("change", ev => {
+      const t = getActiveInspectorTarget();
+      if (!t) return;
+      if (t.type === "main") patchSequence({ sequence: { fit_mode: ev.target.value } });
+      else patchVisualClip(t.layer.id, t.data.id, { fit_mode: ev.target.value });
+    });
+    $("btn-vs-reset-color").addEventListener("click", () => {
+      patchSequence({ main_video_transform: { brightness: 1.0, contrast: 1.0, saturation: 1.0 } }, "Colour reset");
+    });
+
+    // Text style controls
+    let txtTimer = null;
+    $("ta-vs-text").addEventListener("input", ev => {
+      const t = getActiveInspectorTarget();
+      if (!t || t.type !== "clip") return;
+      t.data.text_content = ev.target.value;
+      if (visualStage) visualStage.render();
+      clearTimeout(txtTimer);
+      txtTimer = setTimeout(() => patchVisualClip(t.layer.id, t.data.id, { text_content: ev.target.value }), 220);
+    });
+    $("sl-vs-txt-size").addEventListener("change", ev => commitInspectorPatch({ text_style: { font_size: Number(ev.target.value) } }));
+    $("sl-vs-txt-size").addEventListener("input", ev => { $("val-vs-txt-size").textContent = ev.target.value; });
+    $("sl-vs-txt-bgop").addEventListener("change", ev => commitInspectorPatch({ text_style: { bg_opacity: Number(ev.target.value) / 100 } }));
+    $("sl-vs-txt-bgop").addEventListener("input", ev => { $("val-vs-txt-bgop").textContent = ev.target.value + "%"; });
+    $("inp-vs-txt-color").addEventListener("change", ev => commitInspectorPatch({ text_style: { color: ev.target.value } }));
+    $("inp-vs-txt-bg").addEventListener("change", ev => commitInspectorPatch({ text_style: { bg_color: ev.target.value } }));
+    $("btn-vs-txt-bold").addEventListener("click", () => {
+      const t = getActiveInspectorTarget();
+      if (!t || t.type !== "clip") return;
+      const cur = !t.data.text_style || t.data.text_style.bold !== false;
+      commitInspectorPatch({ text_style: { bold: !cur } });
+    });
+    $("sel-vs-txt-align").addEventListener("change", ev => commitInspectorPatch({ text_style: { align: ev.target.value } }));
+
+    // Transitions & motion presets
+    const commitTr = () => {
+      const t = getActiveInspectorTarget();
+      if (!t || t.type !== "clip") return;
+      patchVisualClip(t.layer.id, t.data.id, {
+        transition_in: $("sel-vs-tr-in").value,
+        transition_in_sec: Math.max(0.05, Math.min(5.0, parseFloat($("inp-vs-tr-in-dur").value) || 0.5)),
+        transition_out: $("sel-vs-tr-out").value,
+        transition_out_sec: Math.max(0.05, Math.min(5.0, parseFloat($("inp-vs-tr-out-dur").value) || 0.5))
+      });
+    };
+    $("sel-vs-tr-in").addEventListener("change", commitTr);
+    $("inp-vs-tr-in-dur").addEventListener("change", commitTr);
+    $("sel-vs-tr-out").addEventListener("change", commitTr);
+    $("inp-vs-tr-out-dur").addEventListener("change", commitTr);
+    $("sel-vs-motion").addEventListener("change", ev => commitInspectorPatch({ motion_preset: ev.target.value }));
+
+    // Keyframes
+    $("btn-vs-kf-add").addEventListener("click", () => {
+      const t = getActiveInspectorTarget();
+      if (!t) return;
+      const d = t.data;
+      const edT = getEditedPlayheadTime();
+      const offset = t.type === "main"
+        ? Math.max(0, edT)
+        : Math.max(0, Math.min(Number(d.duration_sec || 4), edT - Number(d.start_sec || 0)));
+      const kfs = Array.isArray(d.keyframes) ? d.keyframes.slice() : [];
+      const newKf = {
+        time_offset_sec: Number(offset.toFixed(3)),
+        x: Number(d.x !== undefined ? d.x : 0.5),
+        y: Number(d.y !== undefined ? d.y : 0.5),
+        scale: Number(d.scale !== undefined ? d.scale : (t.type === "main" ? 1.0 : 0.45)),
+        rotation: Number(d.rotation || 0),
+        opacity: Number(d.opacity !== undefined ? d.opacity : 1.0),
+        easing: "ease_in_out"
+      };
+      const existingIdx = kfs.findIndex(k => Math.abs(Number(k.time_offset_sec) - offset) < 0.04);
+      if (existingIdx >= 0) kfs[existingIdx] = newKf;
+      else kfs.push(newKf);
+      kfs.sort((a, b) => Number(a.time_offset_sec) - Number(b.time_offset_sec));
+      if (t.type === "main") patchSequence({ main_video_transform: { keyframes: kfs } }, "Keyframe added");
+      else patchVisualClip(t.layer.id, d.id, { keyframes: kfs });
+    });
+    const jumpKf = dir => {
+      const t = getActiveInspectorTarget();
+      if (!t || !player) return;
+      const kfs = Array.isArray(t.data.keyframes) ? t.data.keyframes : [];
+      if (!kfs.length) return;
+      const base = t.type === "main" ? 0 : Number(t.data.start_sec || 0);
+      const curOff = getEditedPlayheadTime() - base;
+      let dest = null;
+      if (dir > 0) dest = kfs.find(k => Number(k.time_offset_sec) > curOff + 0.04) || kfs[0];
+      else {
+        const prevs = kfs.filter(k => Number(k.time_offset_sec) < curOff - 0.04);
+        dest = prevs.length ? prevs[prevs.length - 1] : kfs[kfs.length - 1];
+      }
+      const edTarget = base + Number(dest.time_offset_sec || 0);
+      player.seek(typeof player.editedToSourceTime === "function" ? player.editedToSourceTime(edTarget) : edTarget, { play: false });
+    };
+    $("btn-vs-kf-prev").addEventListener("click", () => jumpKf(-1));
+    $("btn-vs-kf-next").addEventListener("click", () => jumpKf(1));
+    $("btn-vs-kf-clear").addEventListener("click", () => commitInspectorPatch({ keyframes: [] }));
+
+    // Sync to Spoken Word
+    $("btn-vs-sync-word").addEventListener("click", () => {
+      const t = getActiveInspectorTarget();
+      const sel = $("sel-vs-sync-word");
+      if (!t || t.type !== "clip" || !sel || !sel.value) return;
+      const opt = sel.options[sel.selectedIndex];
+      const startSec = parseFloat(opt && opt.dataset.start);
+      if (!Number.isFinite(startSec)) return;
+      patchVisualClip(t.layer.id, t.data.id, { start_sec: Number(startSec.toFixed(3)), pinned_word_id: parseInt(sel.value, 10) });
+      showToast("Snapped clip to spoken word @ " + startSec.toFixed(2) + "s");
+    });
+
+    // Inspector actions
+    $("btn-vs-split").addEventListener("click", async () => {
+      const t = getActiveInspectorTarget();
+      if (!t || t.type !== "clip") return;
+      const edT = getEditedPlayheadTime();
+      const splitT = (edT > t.data.start_sec + 0.08 && edT < t.data.start_sec + t.data.duration_sec - 0.08)
+        ? edT
+        : t.data.start_sec + t.data.duration_sec / 2;
+      try {
+        const proj = await api("/api/visual-layers/" + encodeURIComponent(t.layer.id) + "/clips/" + encodeURIComponent(t.data.id) + "/split", {
+          method: "POST", body: { split_time_sec: Number(splitT.toFixed(3)) }
+        });
+        applyProject(proj, { skipSettingsUI: true });
+      } catch (err) { showToast(err.message, true); }
+    });
+    $("btn-vs-dup").addEventListener("click", async () => {
+      const t = getActiveInspectorTarget();
+      if (!t || t.type !== "clip") return;
+      try {
+        const proj = await api("/api/visual-layers/" + encodeURIComponent(t.layer.id) + "/clips/" + encodeURIComponent(t.data.id) + "/duplicate", { method: "POST" });
+        applyProject(proj, { skipSettingsUI: true });
+      } catch (err) { showToast(err.message, true); }
+    });
+    $("btn-vs-unlink").addEventListener("click", async () => {
+      const t = getActiveInspectorTarget();
+      if (!t || t.type !== "clip") return;
+      try {
+        const proj = await api("/api/visual/unlink", { method: "POST", body: { target: "clip", layer_id: t.layer.id, clip_id: t.data.id } });
+        applyProject(proj, { skipSettingsUI: true });
+        showToast("Audio unlinked");
+      } catch (err) { showToast(err.message, true); }
+    });
+    $("btn-vs-delete").addEventListener("click", async () => {
+      const t = getActiveInspectorTarget();
+      if (!t || t.type !== "clip") return;
+      try {
+        const proj = await api("/api/visual-layers/" + encodeURIComponent(t.layer.id) + "/clips/" + encodeURIComponent(t.data.id), { method: "DELETE" });
+        state.visualSelected = null;
+        applyProject(proj, { skipSettingsUI: true });
+      } catch (err) { showToast(err.message, true); }
+    });
+
+    // Sequence Settings Modal
+    const closeSeq = () => { $("sequence-modal-backdrop").hidden = true; };
+    $("btn-seq-close").addEventListener("click", closeSeq);
+    $("btn-seq-cancel").addEventListener("click", closeSeq);
+    $("sequence-modal-backdrop").addEventListener("click", ev => { if (ev.target === $("sequence-modal-backdrop")) closeSeq(); });
+    $("inp-seq-w").addEventListener("input", updateSequenceAspectLive);
+    $("inp-seq-h").addEventListener("input", updateSequenceAspectLive);
+    document.querySelectorAll(".vs-seq-preset").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const p = btn.dataset.seqPreset;
+        if (p === "source") { $("inp-seq-w").value = "0"; $("inp-seq-h").value = "0"; $("sel-seq-fit").value = "fit"; }
+        else if (p === "1080p") { $("inp-seq-w").value = "1920"; $("inp-seq-h").value = "1080"; $("sel-seq-fit").value = "fit"; }
+        else if (p === "4k") { $("inp-seq-w").value = "3840"; $("inp-seq-h").value = "2160"; $("sel-seq-fit").value = "fit"; }
+        else if (p === "shorts") { $("inp-seq-w").value = "1080"; $("inp-seq-h").value = "1920"; $("sel-seq-fit").value = "blur_fill"; }
+        else if (p === "square") { $("inp-seq-w").value = "1080"; $("inp-seq-h").value = "1080"; $("sel-seq-fit").value = "blur_fill"; }
+        else if (p === "720p") { $("inp-seq-w").value = "1280"; $("inp-seq-h").value = "720"; $("sel-seq-fit").value = "fit"; }
+        updateSequenceAspectLive();
+      });
+    });
+    $("btn-seq-save").addEventListener("click", async () => {
+      const w = parseInt($("inp-seq-w").value, 10) || 0;
+      const h = parseInt($("inp-seq-h").value, 10) || 0;
+      const fpsVal = $("sel-seq-fps").value;
+      let fps_num = 0, fps_den = 1;
+      if (fpsVal && fpsVal !== "0") {
+        const parts = fpsVal.split("/");
+        fps_num = parseInt(parts[0], 10) || 0;
+        fps_den = parseInt(parts[1], 10) || 1;
+      }
+      await patchSequence({
+        sequence: {
+          width: w,
+          height: h,
+          fps_num,
+          fps_den,
+          fit_mode: $("sel-seq-fit").value,
+          bg_color: $("inp-seq-bg").value,
+          scale_motion_proportionally: $("chk-seq-scale-motion").checked
+        }
+      }, "Sequence settings applied");
+      closeSeq();
+    });
+
+    // Expose lightweight handles for QA verification
+    window.CutKingVisualStageInstance = visualStage;
+    window.CutKingVisualTimelineInstance = visualTimeline;
+    window.setCutKingMode = setUiMode;
   }
 
   // ---------------- Boot ----------------
@@ -4377,6 +6159,7 @@
     await window.CutKingThemes.initPrefs();
 
     bindUI();
+    initVisualStudio();
     renderEmptyState();
 
     const [healthRes] = await Promise.allSettled([
